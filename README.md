@@ -8,7 +8,8 @@ You need `gcc`, `make` and `curl`.
 
 ```sh
 make
-make install        # copies the program to ~/.local/bin
+sudo make install                    # installs to /usr/local/bin
+make install PREFIX=$HOME/.local     # or just for yourself, without root
 ```
 
 ## Views
