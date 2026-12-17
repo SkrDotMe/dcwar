@@ -14,11 +14,10 @@ typedef struct { int date; int launched, destroyed; } Raid;
 typedef struct { int date; char *model; int launched, destroyed; } RaidModel;
 typedef struct { int date; long long id; double after, before, unknown, freed, pct; } Area;
 typedef struct { int date; time_t t; char *text; } Event;
+typedef struct { int date; time_t t; long long id; } Snap;  /* one version of the front line map */
 typedef struct { int d[4], total; } OryxRow;    /* destroyed, damaged, abandoned, captured */
 typedef struct { char *name; OryxRow ru, ua; bool has_ru, has_ua; } Oryx;
 typedef struct { time_t t; const char *src; char *title, *body, *link; } News;
-enum { P_OCC = 1, P_OLD, P_UNK, P_FREE };
-typedef struct { int cls, nring, *len; double (**ring)[2]; } Poly;
 
 typedef struct {
     Day *day; int nday;
@@ -28,7 +27,8 @@ typedef struct {
     Event *event; int nevent;
     Oryx *oryx; int noryx; int oryx_date;
     News *news; int nnews;
-    Poly *poly; int npoly;
+    Snap *snap; int nsnap;
+    int *mend; int nmend;       /* indexes of the last snapshot of each month */
 } Data;
 
 Data *data_load(void);
@@ -50,6 +50,17 @@ int    day_index(const Data *d, int date);      /* nearest <= date, -1 if none *
 double avg(const Data *d, int cat, int idx, int n);   /* n-day average, or NAN */
 long   sum_last(const Data *d, int cat, int idx, int n);
 int    rank_of(const Data *d, int cat, int idx);
+
+/* The next round number and when it is reached at the pace of the last 30 days. */
+typedef struct { int cat, total, next, left, eta, passed, passed_date; double rate; } Milestone;
+bool   milestone(const Data *d, int cat, Milestone *m);
+int    snap_before(const Data *d, int date);    /* last snapshot before the date, or -1 */
+bool   area_read(long long id, int date, Area *a);  /* only from the cache */
+
+/* Search in news and front line events, newest first. All words must match. */
+typedef struct { time_t t; bool news; int i; } Hit;
+int    search(const Data *d, const char *q, Hit **out);
+const char *hit_text(const Data *d, const Hit *h, const char *q);   /* starts near the first match */
 const Raid *raid_at(const Data *d, int date);
 int    first_model(const Data *d, int date);    /* index or nmodel */
 #endif

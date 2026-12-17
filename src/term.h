@@ -38,5 +38,6 @@ int  t_put(int x, int y, uint32_t st, const char *s);              /* returns th
 int  t_putw(int x, int y, int w, uint32_t st, const char *s);      /* left-aligned, truncated */
 void t_putr(int x, int y, int w, uint32_t st, const char *s);      /* right edge at x+w */
 void t_fill(int x, int y, int w, uint32_t st, uint32_t ch);
+void t_over(int x, int y, uint32_t fg, uint32_t ch);               /* keeps what is behind */
 void t_restyle(int x, int y, int w, uint32_t st);                  /* selected row */
 #endif
