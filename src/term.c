@@ -109,6 +109,12 @@ void t_putr(int x, int y, int w, uint32_t st, const char *s) {
     t_put(x + w - n, y, st, s);
 }
 void t_fill(int x, int y, int w, uint32_t st, uint32_t ch) { for (int i = 0; i < w; i++) t_cell(x + i, y, st, ch); }
+void t_over(int x, int y, uint32_t fg, uint32_t ch) {
+    if (x < 0 || x >= W || y < 0 || y >= H) return;
+    Cell *c = &cur[y * W + x];
+    uint32_t bg = c->ch == 0x2588 ? c->st & 511 : c->st >> 9 & 511;     /* a full block acts as a background */
+    *c = (Cell){ch, ST(fg, bg, BOLD)};
+}
 void t_restyle(int x, int y, int w, uint32_t st) {
     for (int i = x; i < x + w; i++) if (i >= 0 && i < W && y >= 0 && y < H) cur[y * W + i].st = st;
 }

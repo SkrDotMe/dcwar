@@ -10,6 +10,6 @@ int  v_key(int k);
 /* The UN civilian casualty figures have no machine-readable feed: update by hand. */
 #define UN_KILLED  17994
 #define UN_INJURED 57854
-#define UN_DATE    "17 Nov 2026"
+#define UN_DATE    "2026-11-17"
 #define UN_URL     "https://ukraine.ohchr.org/"
 #endif

@@ -14,10 +14,6 @@ const char *CATS[NC] = {"Personnel","Tanks","Armoured","Artillery","Drones","Veh
     "Air def.","Missiles","Aircraft","Helicop.","Special","Robots","Ships","Subs"};
 const char *UNIT[NU] = {"day","week","month","quarter","year"};
 
-#define PUSH(arr, n) (((n) & ((n) - 1)) == 0 ? \
-    (void)((arr) = xrealloc((arr), sizeof *(arr) * (size_t)((n) ? (n) * 2 : 1))) : (void)0, \
-    memset(&(arr)[n], 0, sizeof *(arr)), &(arr)[(n)++])
-
 static int jint(const JNode *o, const char *k) {
     JNode *n = j_get(o, k);
     return n && n->t == J_NUM && fabs(n->n) < 2e9 ? (int)n->n : NA;
@@ -151,69 +147,49 @@ static void load_raids(Data *d) {
 static int cmp_event(const void *a, const void *b) {
     const Event *x = a, *y = b; return (x->t > y->t) - (x->t < y->t);
 }
+bool area_read(long long id, int date, Area *x) {
+    JDoc a = j_load(cache_path(fmt("areas_%lld.json", id)));
+    memset(x, 0, sizeof *x); x->date = date; x->id = id;
+    if (!a.root) return false;
+    for (JNode *r = a.root->child; r; r = r->next) {
+        const char *ty = j_str(r, "type"), *pc = j_str(r, "percent");
+        JNode *v = j_get(r, "area"); double ar = v && v->t == J_NUM ? v->n : 0;
+        if (!strcmp(ty, "occupied_after_24_02_2022")) { x->after = ar; x->pct += strtod(pc, NULL); }
+        else if (!strcmp(ty, "occupied_to_24_02_2022")) { x->before = ar; x->pct += strtod(pc, NULL); }
+        else if (!strcmp(ty, "liberated")) x->freed = ar;
+        else if (!strcmp(ty, "unspecified")) x->unknown = ar;
+    }
+    j_free(&a);
+    return x->after + x->before > 0;
+}
+static int cmp_snap(const void *a, const void *b) {
+    const Snap *x = a, *y = b; return (x->t > y->t) - (x->t < y->t);
+}
 static void load_front(Data *d) {
     JDoc h = j_load(cache_path("history.json"));
     for (JNode *e = h.root ? h.root->child : NULL; e; e = e->next) {
-        const char *c = j_str(e, "createdAt"); int H = 0, M = 0, dt = parse_iso(c);
+        const char *c = j_str(e, "createdAt"); int hh = 0, mm = 0, dt = parse_iso(c);
         JNode *id = j_get(e, "id");
         if (dt == NA || !id || id->t != J_NUM || !(id->n > 0 && id->n < 1e15)) continue;
-        sscanf(c + 10, "T%2d:%2d", &H, &M);
-        const char *t = j_str(e, "descriptionEn"); if (!*t) t = "Map updated (no description in English).";
-        time_t tt = (time_t)dt * 86400 + H * 3600 + M * 60;
+        sscanf(c + 10, "T%2d:%2d", &hh, &mm);
+        time_t tt = (time_t)dt * 86400 + hh * 3600 + mm * 60;
+        Snap *s = PUSH(d->snap, d->nsnap); s->date = dt; s->t = tt; s->id = (long long)id->n;
+        const char *t = j_str(e, "descriptionEn");
+        if (!*t && *j_str(e, "description")) t = "Map updated (no description in English).";
         if (*t) {
             Event *v = PUSH(d->event, d->nevent);
             v->t = tt; v->date = (int)((tt + 7200) / 86400);    /* Kyiv winter time */
             v->text = clean_html(t, strlen(t));
         }
-        long long iid = (long long)id->n;
-        JDoc a = j_load(cache_path(fmt("areas_%lld.json", iid)));
-        if (!a.root) continue;
-        Area *x = PUSH(d->area, d->narea); x->date = dt; x->id = iid;
-        for (JNode *r = a.root->child; r; r = r->next) {
-            const char *ty = j_str(r, "type"), *pc = j_str(r, "percent");
-            JNode *v = j_get(r, "area"); double ar = v && v->t == J_NUM ? v->n : 0;
-            if (!strcmp(ty, "occupied_after_24_02_2022")) { x->after = ar; x->pct += strtod(pc, NULL); }
-            else if (!strcmp(ty, "occupied_to_24_02_2022")) { x->before = ar; x->pct += strtod(pc, NULL); }
-            else if (!strcmp(ty, "liberated")) x->freed = ar;
-            else if (!strcmp(ty, "unspecified")) x->unknown = ar;
-        }
-        j_free(&a);
-        if (x->after + x->before <= 0) d->narea--;
     }
     j_free(&h);
     if (d->nevent) qsort(d->event, (size_t)d->nevent, sizeof *d->event, cmp_event);
-    /* Keep only the last snapshot of each month. */
-    int k = 0;
-    for (int i = 0; i < d->narea; i++) {
-        if (k && period_start(d->area[k-1].date, U_MONTH) == period_start(d->area[i].date, U_MONTH)) k--;
-        d->area[k++] = d->area[i];
+    if (d->nsnap) qsort(d->snap, (size_t)d->nsnap, sizeof *d->snap, cmp_snap);
+    for (int i = 0; i < d->nsnap; i++) {
+        if (i + 1 < d->nsnap && period_start(d->snap[i+1].date, U_MONTH) == period_start(d->snap[i].date, U_MONTH)) continue;
+        *PUSH(d->mend, d->nmend) = i;
+        Area a; if (area_read(d->snap[i].id, d->snap[i].date, &a)) *PUSH(d->area, d->narea) = a;
     }
-    d->narea = k;
-
-    JDoc g = j_load(cache_path("map.json"));
-    JNode *fs = j_get(g.root, "features");
-    for (JNode *f = fs ? fs->child : NULL; f; f = f->next) {
-        JNode *geo = j_get(f, "geometry"), *co = j_get(geo, "coordinates");
-        const char *fill = j_str(j_get(f, "properties"), "fill");
-        int cls = !strcmp(fill, "#a52714") ? P_OCC : !strcmp(fill, "#880e4f") ? P_OLD :
-                  !strcmp(fill, "#bcaaa4") ? P_UNK : !strcmp(fill, "#0f9d58") ? P_FREE : 0;
-        if (!cls || !co || strcmp(j_str(geo, "type"), "Polygon")) continue;
-        Poly *q = PUSH(d->poly, d->npoly); q->cls = cls;
-        for (JNode *r = co->child; r; r = r->next) q->nring++;
-        q->len = xcalloc((size_t)q->nring, sizeof *q->len);
-        q->ring = xcalloc((size_t)q->nring, sizeof *q->ring);
-        int i = 0;
-        for (JNode *r = co->child; r; r = r->next, i++) {
-            int n = 0; for (JNode *c = r->child; c; c = c->next) n++;
-            q->ring[i] = xcalloc((size_t)n, sizeof *q->ring[i]);
-            for (JNode *c = r->child; c; c = c->next) {
-                JNode *lo = c->t == J_ARR ? c->child : NULL, *la = lo ? lo->next : NULL;
-                if (!la || lo->t != J_NUM || la->t != J_NUM) continue;
-                q->ring[i][q->len[i]][0] = lo->n; q->ring[i][q->len[i]++][1] = la->n;
-            }
-        }
-    }
-    j_free(&g);
 }
 
 /* --- visually confirmed losses (Oryx) --- */
@@ -325,12 +301,8 @@ void data_free(Data *d) {
     for (int i = 0; i < d->nevent; i++) free(d->event[i].text);
     for (int i = 0; i < d->noryx; i++) free(d->oryx[i].name);
     for (int i = 0; i < d->nnews; i++) { free(d->news[i].title); free(d->news[i].body); free(d->news[i].link); }
-    for (int i = 0; i < d->npoly; i++) {
-        for (int k = 0; k < d->poly[i].nring; k++) free(d->poly[i].ring[k]);
-        free(d->poly[i].ring); free(d->poly[i].len);
-    }
     free(d->day); free(d->raid); free(d->model); free(d->area); free(d->event);
-    free(d->oryx); free(d->news); free(d->poly); free(d);
+    free(d->oryx); free(d->news); free(d->snap); free(d->mend); free(d);
 }
 
 /* --- periods and statistics --- */
@@ -409,6 +381,54 @@ int rank_of(const Data *d, int c, int idx) {
     int v = d->day[idx].inc[c], r = 1; if (v == NA) return 0;
     for (int i = 0; i < d->nday; i++) if (d->day[i].inc[c] != NA && d->day[i].inc[c] > v) r++;
     return r;
+}
+bool milestone(const Data *d, int c, Milestone *m) {
+    memset(m, 0, sizeof *m); m->cat = c; m->eta = m->passed_date = NA;
+    int last = d->nday - 1; if (last < 0 || d->day[last].tot[c] == NA || d->day[last].tot[c] <= 0) return false;
+    m->total = d->day[last].tot[c];
+    int step = 1; while (step < m->total / 100) step *= 10;
+    if (step * 100 <= m->total) step *= 10;
+    if (step < 10) step = 10;
+    m->passed = m->total / step * step; m->next = m->passed + step; m->left = m->next - m->total;
+    m->rate = avg(d, c, last, 30);
+    if (m->rate > 0 && m->left / m->rate < 3650) m->eta = d->day[last].date + (int)ceil(m->left / m->rate);
+    if (m->passed) for (int i = 0; i <= last; i++)
+        if (d->day[i].tot[c] != NA && d->day[i].tot[c] >= m->passed) { m->passed_date = d->day[i].date; break; }
+    return true;
+}
+int snap_before(const Data *d, int date) {
+    int r = -1; for (int i = 0; i < d->nsnap && d->snap[i].date < date; i++) r = i;
+    return r;
+}
+static bool matches(const char *q, const char *a, const char *b) {
+    char w[128]; bool any = false;
+    while (*q) {
+        size_t n = strcspn(q, " "); if (n >= sizeof w) return false;
+        if (n) {
+            memcpy(w, q, n); w[n] = 0; any = true;
+            if (!strcasestr(a, w) && !(b && strcasestr(b, w))) return false;
+        }
+        q += n + (q[n] == ' ');
+    }
+    return any;
+}
+static int cmp_hit(const void *a, const void *b) { const Hit *x = a, *y = b; return (y->t > x->t) - (y->t < x->t); }
+int search(const Data *d, const char *q, Hit **out) {
+    Hit *h = NULL; int n = 0;
+    for (int i = 0; i < d->nnews; i++) if (matches(q, d->news[i].title, d->news[i].body)) *PUSH(h, n) = (Hit){d->news[i].t, true, i};
+    for (int i = 0; i < d->nevent; i++) if (matches(q, d->event[i].text, NULL)) *PUSH(h, n) = (Hit){d->event[i].t, false, i};
+    if (n) qsort(h, (size_t)n, sizeof *h, cmp_hit);
+    *out = h;
+    return n;
+}
+const char *hit_text(const Data *d, const Hit *h, const char *q) {
+    if (h->news) return d->news[h->i].title;
+    const char *t = d->event[h->i].text, *m; char w[128];
+    q += strspn(q, " "); size_t n = strcspn(q, " "); if (!n || n >= sizeof w) return t;
+    memcpy(w, q, n); w[n] = 0; m = strcasestr(t, w);
+    if (!m || m - t < 24) return t;
+    m -= 20; while (m > t && m[-1] != ' ') m--;
+    return m;
 }
 const Raid *raid_at(const Data *d, int date) {
     return d->nraid ? bsearch(&(Raid){.date = date}, d->raid, (size_t)d->nraid, sizeof *d->raid, cmp_raid) : NULL;

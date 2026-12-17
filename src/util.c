@@ -97,7 +97,7 @@ const char *fmt(const char *f, ...) {
 }
 
 /* --- UTF-8 --- */
-static uint32_t u_raw(const char **pp) {
+uint32_t u_decode(const char **pp) {
     const unsigned char *p = (const unsigned char *)*pp;
     uint32_t c = *p; int n;
     if (!c) return 0;
@@ -117,7 +117,7 @@ static uint32_t u_raw(const char **pp) {
 }
 uint32_t u_next(const char **p) {
     for (;;) {
-        uint32_t c = u_raw(p);
+        uint32_t c = u_decode(p);
         if (!c) return 0;
         if (c == '\n' || c == '\t' || c == 0xA0 || c == 0x202F) return ' ';
         if (c < 32 || (c >= 0x7F && c < 0xA0) || c == 0xAD) continue;

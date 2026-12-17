@@ -2,10 +2,11 @@
 #define _GNU_SOURCE
 #include "data.h"
 #include "fetch.h"
+#include "map.h"
+#include "out.h"
 #include "term.h"
 #include "views.h"
 #include <errno.h>
-#include <math.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -14,60 +15,23 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define VERSION "1.0"
+#define VERSION "1.1"
 
-static void say(const char *s) {                /* print without control characters */
-    uint32_t c; char b[4];
-    while ((c = u_next(&s))) fwrite(b, 1, (size_t)u_put(c, b), stdout);
-}
-static void pad(const char *s, int w, bool right) {
-    int n = w - u_len(s);
-    if (right) while (n-- > 0) putchar(' ');
-    say(s);
-    if (!right) while (n-- > 0) putchar(' ');
-}
-static int summary(void) {
-    if (!D->nday) { fputs("dcwar: no data. Check the network connection and that curl is installed.\n", stderr); return 1; }
-    int i = D->nday - 1; const Day *d = &D->day[i];
-    printf("Russian losses %s (day %s of the war), as claimed by the General Staff of Ukraine\n\n", fdate(d->date), num(d->date - WAR_START + 1));
-    pad("", 26, false); pad("day", 9, true); pad("30d avg", 10, true); pad("total", 12, true); putchar('\n');
-    for (int c = 0; c < NC; c++) {
-        pad(CAT[c], 26, false); pad(numsign(d->inc[c]), 9, true); pad(dec1(avg(D, c, i, 30)), 10, true); pad(num(d->tot[c]), 12, true); putchar('\n');
-    }
-    putchar('\n');
-    if (D->narea) {
-        const Area *a = &D->area[D->narea - 1];
-        printf("Occupied area: %s km² (%s%%), DeepState %s\n", num(lround(a->after + a->before)), dec1(a->pct), fdate(a->date));
-    }
-    printf("Civilian casualties (UN, %s): %s killed, %s injured\n", UN_DATE, num(UN_KILLED), num(UN_INJURED));
-    if (D->nnews) puts("\nLatest news:");
-    for (int k = 0; k < D->nnews && k < 5; k++) { fputs("  - ", stdout); say(D->news[k].title); printf(" (%s)\n", D->news[k].src); }
-    return 0;
-}
-static int csv(const char *unit) {
-    static const char *U[NU] = {"day","week","month","quarter","year"};
-    static const char *COL[NC] = {"personnel","tanks","armoured_vehicles","artillery","drones","vehicles_fuel_tanks","mlrs",
-        "air_defence","cruise_missiles","aircraft","helicopters","special_equipment","ground_robots","ships","submarines"};
-    int u = 0; while (u < NU && strcmp(U[u], unit)) u++;
-    if (u == NU) { fputs("dcwar: unknown period. Choose one of: day, week, month, quarter, year\n", stderr); return 2; }
-    Period *p; int n = build_periods(D, (Unit)u, &p); if (!n) { fputs("dcwar: no data.\n", stderr); free(p); return 1; }
-    printf("start,end");
-    for (int c = 0; c < NC; c++) printf(",%s", COL[c]);
-    puts(",raids_launched,raids_intercepted");
-    for (int i = 0; i < n; i++) {
-        int y, m, d; day_to_ymd(p[i].start, &y, &m, &d); printf("%04d-%02d-%02d", y, m, d);
-        day_to_ymd(p[i].end, &y, &m, &d); printf(",%04d-%02d-%02d", y, m, d);
-        for (int c = 0; c < NC; c++) { putchar(','); if (p[i].known[c]) printf("%d", p[i].sum[c]); }
-        if (p[i].rdays) printf(",%d,%d\n", p[i].rl, p[i].rd); else puts(",,");
-    }
-    free(p);
-    return 0;
-}
 static void usage(void) {
     puts("Usage: dcwar [option]\n\n"
          "  (no option)           interactive view\n"
          "  --summary             latest situation as text (needs no terminal)\n"
+         "  --report [period]     report on the last complete week (default), or on the\n"
+         "                        last complete day, month, quarter or year\n"
+         "  --milestones          next round numbers and when they are expected\n"
+         "  --search TEXT         search news and front line events\n"
+         "  --line                one line for a status bar; never waits for the network\n"
+         "                        unless nothing has been downloaded yet\n"
          "  --csv [period]        losses as CSV: day, week, month, quarter, year\n"
+         "  --json [topic]        JSON: summary, day, week, month, quarter, year, raids,\n"
+         "                        front, events, oryx, milestones, news, all\n"
+         "                        With another option: that output as JSON, for example\n"
+         "                        --report week --json\n"
          "  --update              fetch fresh data and exit (suits cron)\n"
          "  --offline             use only data already downloaded\n"
          "  --help, --version\n\n"
@@ -112,19 +76,50 @@ static void pump(void) {
         else snprintf(v_status, sizeof v_status, "failed: %s", uerrs);
     }
 }
+/* Fetches the maps that the last drawing lacked, one batch at a time. */
+static pid_t mpid = -1; static int mfd = -1;
+static void want_maps(void) {
+    if (mpid > 0 || (!map_want[0] && !map_want[1])) return;
+    long long ids[2] = {map_want[0], map_want[1]};
+    /* The running update fetches the newest map anyway. */
+    if (upid > 0 && D->nsnap) for (int i = 0; i < 2; i++) if (ids[i] == D->snap[D->nsnap - 1].id) ids[i] = 0;
+    if (!ids[0] && !ids[1]) return;
+    mpid = map_start(ids, 2, &mfd);
+    if (mpid < 0) { mfd = -1; map_failed(ids[0]); map_failed(ids[1]); }
+}
+static void pump_maps(void) {
+    static char b[256]; static size_t n; bool done = false;
+    for (;;) {
+        ssize_t r = read(mfd, b + n, sizeof b - n - 1);
+        if (r < 0 && errno == EINTR) continue;
+        if (r == 0) done = true;
+        if (r <= 0) break;
+        n += (size_t)r; b[n] = 0;
+        char *s = b, *e;
+        while ((e = strchr(s, '\n'))) { *e = 0; if (*s == 'F') map_failed(strtoll(s + 1, NULL, 10)); s = e + 1; }
+        n = strlen(s); memmove(b, s, n + 1);
+        if (n == sizeof b - 1) n = 0;
+    }
+    if (!done) return;
+    close(mfd); mfd = -1; n = 0;
+    while (waitpid(mpid, NULL, 0) < 0 && errno == EINTR) {}
+    mpid = -1;
+}
 static int tui(bool net) {
     if (!t_init()) { fputs("dcwar: no usable terminal. Try: dcwar --summary\n", stderr); return 1; }
+    map_offline = !net;
     v_draw(); if (!t_flush()) return 1;
     if (net) start(false);
     time_t last = time(NULL); bool run = true, dirty = true;
     while (run && !t_quit) {
         if (t_resized) { t_size(); dirty = true; if (write(1, "\x1b[0m\x1b[2J", 8) < 0) break; }
-        if (dirty) { v_draw(); if (!t_flush()) break; dirty = false; }
-        struct pollfd p[2] = {{0, POLLIN, 0}, {ufd, POLLIN, 0}};
-        int r = poll(p, ufd >= 0 ? 2 : 1, 30000);
+        if (dirty) { v_draw(); if (!t_flush()) break; dirty = false; if (net) want_maps(); }
+        struct pollfd p[3] = {{0, POLLIN, 0}, {ufd, POLLIN, 0}, {mfd, POLLIN, 0}};   /* -1 is ignored */
+        int r = poll(p, 3, 30000);
         if (r < 0 && errno != EINTR) break;
         if (r < 0) continue;
         if (ufd >= 0 && p[1].revents) { pump(); dirty = true; }
+        if (mfd >= 0 && p[2].revents) { pump_maps(); dirty = true; }
         if (p[0].revents) {
             int k;
             while (run && (k = t_key())) {
@@ -132,31 +127,53 @@ static int tui(bool net) {
                 if (k < 0) { run = false; break; }
                 int a = v_key(k);
                 if (a == V_QUIT) run = false;
-                if (a == V_REFRESH) { if (net) start(true); else snprintf(v_status, sizeof v_status, "network disabled (--offline)"); }
+                if (a == V_REFRESH) { map_failed(0); if (net) start(true); else snprintf(v_status, sizeof v_status, "network disabled (--offline)"); }
             }
         }
         if (net && upid < 0 && time(NULL) - last > 600) { last = time(NULL); start(false); dirty = true; }
     }
     if (upid > 0) { kill(-upid, SIGTERM); waitpid(upid, NULL, 0); }
+    if (mpid > 0) { kill(-mpid, SIGTERM); waitpid(mpid, NULL, 0); }
     t_end();
     return 0;
 }
 
+static const char *value(int argc, char **argv, int *i) {     /* optional value of an option */
+    return *i + 1 < argc && argv[*i + 1][0] != '-' ? argv[++*i] : NULL;
+}
 int main(int argc, char **argv) {
-    enum { TUI, SUM, CSV, UPD } mode = TUI; bool net = true; const char *unit = "day";
+    enum { TUI, SUM, CSV, REP, STONES, FIND, LINE, TOPIC, UPD } mode = TUI;
+    bool net = true, json = false; const char *unit = NULL, *topic = NULL, *q = NULL, *v;
     for (int i = 1; i < argc; i++) {
-        const char *a = argv[i];
-        if (!strcmp(a, "--summary")) mode = SUM;
-        else if (!strcmp(a, "--csv")) { mode = CSV; if (i + 1 < argc && argv[i+1][0] != '-') unit = argv[++i]; }
-        else if (!strcmp(a, "--update")) mode = UPD;
+        const char *a = argv[i]; int m = -1;
+        if (!strcmp(a, "--summary")) m = SUM;
+        else if (!strcmp(a, "--csv")) { m = CSV; if ((v = value(argc, argv, &i))) unit = v; }
+        else if (!strcmp(a, "--report")) { m = REP; if ((v = value(argc, argv, &i))) unit = v; }
+        else if (!strcmp(a, "--milestones")) m = STONES;
+        else if (!strcmp(a, "--search")) {
+            m = FIND; if (i + 1 < argc) q = argv[++i];
+            if (!q || !q[strspn(q, " ")]) { fputs("dcwar: --search needs a text\n", stderr); return 2; }
+        }
+        else if (!strcmp(a, "--line")) m = LINE;
+        else if (!strcmp(a, "--json")) { json = true; if ((v = value(argc, argv, &i))) { topic = v; m = TOPIC; } }
+        else if (!strcmp(a, "--update")) m = UPD;
         else if (!strcmp(a, "--offline")) net = false;
         else if (!strcmp(a, "--help") || !strcmp(a, "-h")) { usage(); return 0; }
         else if (!strcmp(a, "--version")) { puts("dcwar " VERSION); return 0; }
         else { fprintf(stderr, "dcwar: unknown option. See: dcwar --help\n"); return 2; }
+        if (m >= 0 && mode != TUI) { fputs("dcwar: these options cannot be combined. See: dcwar --help\n", stderr); return 2; }
+        if (m >= 0) mode = m;
     }
+    int u = unit ? out_unit(unit) : mode == REP ? U_WEEK : U_DAY;
+    if (u < 0) { fputs("dcwar: unknown period. Choose one of: day, week, month, quarter, year\n", stderr); return 2; }
+    if (json && (mode == TUI || mode == SUM || mode == LINE)) { mode = TOPIC; topic = "summary"; }
+    if (json && mode == CSV) { mode = TOPIC; topic = unit ? unit : "day"; }
+    if (json && mode == UPD) { fputs("dcwar: --update has no JSON output\n", stderr); return 2; }
+    if (mode == TOPIC && !out_topic(topic)) { fprintf(stderr, "dcwar: unknown topic. Choose one of: %s\n", TOPICS); return 2; }
     if (!cache_init()) { fputs("dcwar: cannot create the cache directory\n", stderr); return 1; }
     const char *term = getenv("TERM");
     if (mode == TUI && (!isatty(0) || !isatty(1) || !term || !strcmp(term, "dumb"))) mode = SUM;
+    if (mode == LINE && !access(cache_path("personnel.json"), R_OK)) net = false;
     if (mode != TUI && net) {
         int p = isatty(2) ? 2 : -1, bad = 0;
         if (p == 2) fputs("Fetching data…\n", stderr);
@@ -164,7 +181,15 @@ int main(int argc, char **argv) {
         if (mode == UPD) { if (bad) fprintf(stderr, "dcwar: %d sources failed to update\n", bad); return bad ? 1 : 0; }
     }
     D = data_load();
-    int rc = mode == SUM ? summary() : mode == CSV ? csv(unit) : tui(net);
+    int rc = 0;
+    switch (mode) {
+    case SUM: rc = out_summary(); break;            case CSV: rc = out_csv((Unit)u); break;
+    case REP: rc = out_report((Unit)u, net, json); break;
+    case STONES: rc = out_milestones(json); break;  case FIND: rc = out_search(q, json); break;
+    case LINE: rc = out_line(); break;              case TOPIC: rc = out_json(topic); break;
+    default: rc = tui(net);
+    }
     data_free(D);
+    if (fflush(stdout) || ferror(stdout)) { perror("dcwar"); return 1; }
     return rc;
 }

@@ -3,6 +3,7 @@
 #include "json.h"
 #include "util.h"
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -45,7 +46,7 @@ static long age(const char *name) {
 /* Fetches one URL. No shell is involved, and the old file is replaced
  * only once the new one is fully downloaded and looks right. */
 static bool get(const char *url, const char *name, const char *starts) {
-    char tmp[4200]; snprintf(tmp, sizeof tmp, "%s.tmp", cache_path(name));
+    char tmp[4200]; snprintf(tmp, sizeof tmp, "%s.%ld.tmp", cache_path(name), (long)getpid());
     pid_t pid = fork(); if (pid < 0) return false;
     if (!pid) {
         int nul = open("/dev/null", O_RDWR);
@@ -82,6 +83,29 @@ static const struct { const char *name, *url, *starts, *label; int ttl; } SRC[] 
     {"models.csv", CSIS "dat_expanded_preprocessed", "\"", "air raid weapon types", 21600},
 };
 
+bool fetch_areas(long long id) {
+    char name[64], url[160]; snprintf(name, sizeof name, "areas_%lld.json", id);
+    snprintf(url, sizeof url, "https://deepstatemap.live/api/history/%lld/areas", id);
+    return age(name) >= 0 || get(url, name, "[");
+}
+const char *map_file(long long id) { return cache_path(fmt("map_%lld.json", id)); }
+
+static bool fetch_map(long long id) {
+    char name[64], url[160]; snprintf(name, sizeof name, "map_%lld.json", id);
+    snprintf(url, sizeof url, "https://deepstatemap.live/api/history/%lld/geojson", id);
+    return age(name) >= 0 || get(url, name, "{");
+}
+/* Deletes maps that are no longer the last one of their month. */
+static void prune_maps(const long long *ids, int n) {
+    DIR *d = opendir(dir); if (!d) return;
+    for (struct dirent *e; (e = readdir(d));) {
+        long long id; int end = 0; bool keep = false;
+        if (sscanf(e->d_name, "map_%lld.json%n", &id, &end) != 1 || !end || e->d_name[end]) continue;
+        for (int i = 0; i < n && !keep; i++) keep = ids[i] == id;
+        if (!keep) unlink(cache_path(e->d_name));
+    }
+    closedir(d);
+}
 static int deepstate(int fd) {
     int bad = 0;
     JDoc d = j_load(cache_path("history.json"));
@@ -97,28 +121,29 @@ static int deepstate(int fd) {
     j_free(&d);
     if (!n) return 1;
 
-    char name[64], url[160], old[32] = "", cur[32];
-    snprintf(cur, sizeof cur, "%lld", ids[n - 1]);
-    FILE *f = fopen(cache_path("map.id"), "r");
-    if (f) { if (!fgets(old, sizeof old, f)) old[0] = 0; fclose(f); }
-    if (strcmp(old, cur) || age("map.json") < 0) {
+    if (age(fmt("map_%lld.json", ids[n - 1])) < 0) {
         dprintf(fd, "P front line map\n");
-        snprintf(url, sizeof url, "https://deepstatemap.live/api/history/%s/geojson", cur);
-        if (get(url, "map.json", "{")) {
-            if ((f = fopen(cache_path("map.id"), "w"))) { fputs(cur, f); fclose(f); }
-        } else { bad++; dprintf(fd, "E front line map\n"); }
+        if (fetch_map(ids[n - 1])) { prune_maps(ids, n); dprintf(fd, "L\n"); }
+        else { bad++; dprintf(fd, "E front line map\n"); }
     }
     for (int i = n - 1; i >= 0; i--) {
-        snprintf(name, sizeof name, "areas_%lld.json", ids[i]);
-        if (age(name) >= 0) continue;
+        if (age(fmt("areas_%lld.json", ids[i])) >= 0) continue;
         dprintf(fd, "P occupied areas, %d left\n", i + 1);
-        snprintf(url, sizeof url, "https://deepstatemap.live/api/history/%lld/areas", ids[i]);
-        if (!get(url, name, "[")) { dprintf(fd, "E occupied areas\n"); return bad + 1; }
+        if (!fetch_areas(ids[i])) { dprintf(fd, "E occupied areas\n"); return bad + 1; }
         nanosleep(&(struct timespec){0, 150000000}, NULL);      /* be gentle to the server */
     }
     return bad;
 }
 
+/* Removes temporary files left behind by interrupted downloads. */
+static void sweep(void) {
+    DIR *d = opendir(dir); if (!d) return;
+    for (struct dirent *e; (e = readdir(d));) {
+        size_t n = strlen(e->d_name);
+        if (n > 4 && !strcmp(e->d_name + n - 4, ".tmp") && age(e->d_name) > 600) unlink(cache_path(e->d_name));
+    }
+    closedir(d);
+}
 int update_all(bool force, int fd) {
     int bad = 0, lock = open(cache_path("lock"), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
     if (lock >= 0 && flock(lock, LOCK_EX | LOCK_NB)) {
@@ -126,6 +151,8 @@ int update_all(bool force, int fd) {
         while (flock(lock, LOCK_EX) && errno == EINTR) {}
         force = false;
     }
+    sweep();
+    unlink(cache_path("map.json")); unlink(cache_path("map.id"));       /* left by version 1.0 */
     for (size_t i = 0; i < sizeof SRC / sizeof *SRC; i++) {
         long a = age(SRC[i].name);
         if (!force && a >= 0 && a < SRC[i].ttl) continue;
@@ -152,7 +179,9 @@ int update_all(bool force, int fd) {
     return bad;
 }
 
-pid_t update_start(bool force, int *fd) {
+/* Forks a child with default signals and no terminal. Returns 0 in the child,
+ * where *fd is the write end of the pipe; in the parent it is the read end. */
+static pid_t child(int *fd) {
     int p[2]; if (pipe2(p, O_CLOEXEC)) return -1;
     pid_t pid = fork();
     if (pid < 0) { close(p[0]); close(p[1]); return -1; }
@@ -163,10 +192,21 @@ pid_t update_start(bool force, int *fd) {
         close(p[0]);
         int nul = open("/dev/null", O_RDWR);
         if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); }
-        _exit(update_all(force, p[1]) ? 1 : 0);
+        *fd = p[1];
+        return 0;
     }
     setpgid(pid, pid);
     close(p[1]); fcntl(p[0], F_SETFL, O_NONBLOCK);
     *fd = p[0];
     return pid;
+}
+pid_t update_start(bool force, int *fd) {
+    pid_t pid = child(fd);
+    if (!pid) _exit(update_all(force, *fd) ? 1 : 0);
+    return pid;
+}
+pid_t map_start(const long long *ids, int n, int *fd) {
+    pid_t pid = child(fd); if (pid) return pid;
+    for (int i = 0; i < n; i++) if (ids[i]) dprintf(*fd, "%c %lld\n", fetch_map(ids[i]) ? 'M' : 'F', ids[i]);
+    _exit(0);
 }

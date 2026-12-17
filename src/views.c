@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "views.h"
+#include "map.h"
 #include "term.h"
 #include <limits.h>
 #include <math.h>
@@ -10,7 +11,7 @@
 Data *D;
 char v_status[160];
 
-enum { V_OVER, V_DAYS, V_PER, V_CHART, V_RAIDS, V_FRONT, V_ORYX, V_REC, V_NEWS, V_HELP, NVIEW };
+enum { V_OVER, V_DAYS, V_PER, V_CHART, V_RAIDS, V_FRONT, V_ORYX, V_REC, V_NEWS, V_HELP, V_FIND, NVIEW };
 static int view, prev_view;
 
 typedef struct { int cur, top; } List;
@@ -106,7 +107,7 @@ static void draw_over(void) {
     }
     if (y <= bot_y()) {
         x = t_put(1, y, S_HEAD, "Civilians  ");
-        t_putw(x, y, W - x - 1, S_NORM, fmt("UN verified: %s killed, %s injured (%s)", num(UN_KILLED), num(UN_INJURED), UN_DATE));
+        t_putw(x, y, W - x - 1, S_NORM, fmt("UN verified: %s killed, %s injured (%s)", num(UN_KILLED), num(UN_INJURED), fdate(parse_iso(UN_DATE))));
         y++;
     }
     /* News on the right in a wide window, otherwise below. */
@@ -244,15 +245,48 @@ static long nice_max(long v) {
     for (;; b *= 10) { if (v <= b) return b; if (v <= 2 * b) return 2 * b; if (v <= 4 * b) return 4 * b; if (v <= 6 * b) return 6 * b; if (v <= 8 * b) return 8 * b; }
 }
 static const char *ser_name(int s) { return s < NC ? CAT[s] : s == NC ? "Air raids: launched" : "Air raids: intercepted"; }
-static void draw_chart(void) {
-    Period *p; int n = build_periods(D, cunit, &p), y0 = top_y(); if (!n) { free(p); return; }
+static int cother = -1; static bool cavg, cyear;        /* overlays: second category, average, year earlier */
+static const int AVGN[NU] = {7, 4, 3, 4, 3};
+static const char *AVGS[NU] = {"7-day average", "4-week average", "3-month average", "4-quarter average", "3-year average"};
+static long *series(const Period *p, int n, int s) {
     long *v = xcalloc((size_t)n, sizeof *v), run = 0;
     for (int i = 0; i < n; i++) {
-        if (cser < NC) v[i] = ccum ? p[i].tot[cser] : p[i].known[cser] ? p[i].sum[cser] : NA;
-        else { int q = cser == NC ? p[i].rl : p[i].rd; run += q; v[i] = p[i].rdays ? (ccum ? run : q) : NA; }
+        if (s < NC) v[i] = ccum ? p[i].tot[s] : p[i].known[s] ? p[i].sum[s] : NA;
+        else { int q = s == NC ? p[i].rl : p[i].rd; run += q; v[i] = p[i].rdays ? (ccum ? run : q) : NA; }
     }
+    return v;
+}
+static long *moving(const Period *p, const long *v, int n, int k) {
+    long *a = xcalloc((size_t)n, sizeof *a);
+    for (int i = 0; i < n; i++) {
+        long sum = 0; int m = 0;
+        for (int j = i - k + 1; j <= i; j++) if (j >= 0 && v[j] != NA && !p[j].partial) { sum += v[j]; m++; }
+        a[i] = m == k ? lround((double)sum / k) : NA;
+    }
+    return a;
+}
+static int year_before(int day, Unit u) {
+    int y, m, d; if (u == U_WEEK) return day - 364;     /* the same weekday */
+    day_to_ymd(day, &y, &m, &d); if (m == 2 && d == 29) d = 28;
+    return ymd_to_day(y - 1, m, d);
+}
+static long *shifted(const Period *p, const long *v, int n, Unit u) {
+    long *a = xcalloc((size_t)n, sizeof *a); int j = 0;
+    for (int i = 0; i < n; i++) {
+        int want = year_before(period_start(p[i].start, u), u); a[i] = NA;
+        while (j < n && period_start(p[j].start, u) < want) j++;
+        if (j < n && period_start(p[j].start, u) == want) a[i] = v[j];
+    }
+    return a;
+}
+static void draw_chart(void) {
+    Period *p; int n = build_periods(D, cunit, &p), y0 = top_y();
+    int x0 = 11, pw = W - x0 - 1, yt = y0 + 3, ph = bot_y() - 1 - yt; if (!n || ph < 3 || pw < 10) { free(p); return; }
+    long *v = series(p, n, cser);
+    long *ov[3] = {cother >= 0 ? series(p, n, cother) : NULL, cyear ? shifted(p, v, n, cunit) : NULL,
+                   cavg && !ccum ? moving(p, v, n, AVGN[cunit]) : NULL};
+    static const uint32_t OC[3] = {213, 214, 231}, OG[3] = {0xD7, 0x2022, 0x2501};
     int sel = 0; for (int i = 0; i < n; i++) if (p[i].start <= cdate) sel = i;
-    int x0 = 11, pw = W - x0 - 1, yt = y0 + 3, ph = bot_y() - 1 - yt; if (ph < 3 || pw < 10) { free(v); free(p); return; }
     int bw = pw / n; if (bw < 1) bw = 1; if (bw > 12) bw = 12;
     int gap = bw >= 3 ? 1 : 0, vis = pw / bw; if (vis > n) vis = n;
     if (cdate == INT_MAX) cfirst = n - vis;
@@ -272,8 +306,14 @@ static void draw_chart(void) {
     if (!ccum && sel && v[sel] != NA && v[sel-1] != NA && v[sel-1] > 0 && !p[sel].partial)
         t_put(x, y0 + 1, S_DIM, fmt(" · %+.0f%% on previous", 100.0 * (double)(v[sel] - v[sel-1]) / (double)v[sel-1]));
 
-    long mx = 0; for (int i = cfirst; i < cfirst + vis; i++) if (v[i] != NA && v[i] > mx) mx = v[i];
-    mx = nice_max(mx);
+    /* The year before and the average share the scale of the bars; another category has its own. */
+    long mx = 0, mo = 0;
+    for (int i = cfirst; i < cfirst + vis; i++) {
+        if (v[i] != NA && v[i] > mx) mx = v[i];
+        if (ov[1] && ov[1][i] != NA && ov[1][i] > mx) mx = ov[1][i];
+        if (ov[0] && ov[0][i] != NA && ov[0][i] > mo) mo = ov[0][i];
+    }
+    mx = nice_max(mx); mo = nice_max(mo);
     for (int r = 0; r < ph; r++) {
         bool tick = r == 0 || r == ph - 1 || (ph >= 8 && r == ph / 2);
         t_cell(x0 - 1, yt + r, S_DIM, tick ? 0x253C : 0x2502);
@@ -289,11 +329,28 @@ static void draw_chart(void) {
             for (int r = 0; r < ph && lv > 0; r++, lv -= 8)
                 t_fill(bx, yt + ph - 1 - r, bw - gap, st, lv >= 8 ? 0x2588 : 0x2580 + (uint32_t)lv);
         }
+        for (int o = 2; o >= 0; o--) {
+            if (!ov[o] || ov[o][j] == NA || ov[o][j] < 0) continue;
+            int r = (int)((double)ov[o][j] * ph / (double)(o ? mx : mo)); clampi(&r, 0, ph - 1);
+            if (o < 2) t_over(bx + (bw - gap) / 2, yt + ph - 1 - r, OC[o], OG[o]);
+            else for (int k = 0; k < bw; k++) t_over(bx + k, yt + ph - 1 - r, OC[o], OG[o]);
+        }
         const char *s = period_name(&p[j], cunit, false);
         if (bx >= next && bx + u_len(s) < W) { t_put(bx, yt + ph, S_DIM, s); next = bx + u_len(s) + 3; }
     }
     if (cfirst > 0) t_cell(x0, yt - 1, S_DIM, 0x2190);
     if (cfirst + vis < n) t_cell(W - 2, yt - 1, S_DIM, 0x2192);
+    x = x0 + 2;
+    for (int o = 2; o >= 0; o--) if (ov[o]) {
+        long q = ov[o][sel]; const char *s;
+        if (o == 2) s = fmt("%s %s", AVGS[cunit], num(q));
+        else if (o == 0) s = fmt("%s %s (top %s)", cother < NC ? CAT[cother] : cother == NC ? "Raids launched" : "Raids intercepted", num(q), num(mo));
+        else if (q != NA && q > 0 && v[sel] != NA && !p[sel].partial) s = fmt("year earlier %s (%+.0f%%)", num(q), 100.0 * (double)(v[sel] - q) / (double)q);
+        else s = fmt("year earlier %s", num(q));
+        t_cell(x, yt - 1, ST(OC[o], DEF, BOLD), OG[o]); int l = u_len(s); x = t_putw(x + 2, yt - 1, l < W - x - 5 ? l : W - x - 5, S_NORM, s) + 2;
+        if (x > W - 12) break;
+    }
+    for (int o = 0; o < 3; o++) free(ov[o]);
     free(v); free(p);
 }
 static bool key_chart(int k) {
@@ -309,6 +366,12 @@ static bool key_chart(int k) {
     case '+': if (cunit > U_DAY) cunit--; break;
     case '-': if (cunit < U_YEAR) cunit++; break;
     case 'c': ccum = !ccum; break;
+    case 'm': cavg = !cavg; break;
+    case 'y': cyear = !cyear; break;
+    case 'x': cother = cother < 0 ? (cser + 1) % (NC + 2) : cother + 1;
+              if (cother == cser) cother++;
+              if (cother >= NC + 2) cother = -1;
+              break;
     case K_ENTER: if (n) { daysel = p[sel].end; view = V_DAYS; daydet = false; } break;
     default: r = false;
     }
@@ -380,76 +443,6 @@ static bool key_raids(int k) {
 
 /* ---------------------------------------------------------------- 6 front line */
 static int frsub; static List fa, fe;
-static double mz = 1, mlon = 31.2, mlat = 48.35;
-/* Rough outline of Ukraine (world.geo.json, free to use). */
-static const double UA[][2] = {{31.79,52.10},{32.16,52.06},{32.41,52.29},{32.72,52.24},{33.75,52.34},{34.39,51.77},{34.14,51.57},{34.22,51.26},{35.02,51.21},{35.38,50.77},{35.36,50.58},{36.63,50.23},{37.39,50.38},{38.01,49.92},{38.59,49.93},{40.07,49.60},{40.08,49.31},{39.67,48.78},{39.90,48.23},{39.74,47.90},{38.77,47.83},{38.26,47.55},{38.22,47.10},{37.43,47.02},{36.76,46.70},{35.82,46.65},{34.96,46.27},{35.02,45.65},{35.51,45.41},{36.53,45.47},{36.33,45.11},{35.24,44.94},{33.88,44.36},{33.33,44.56},{33.55,45.03},{32.45,45.33},{32.63,45.52},{33.59,45.85},{33.30,46.08},{31.74,46.33},{31.68,46.71},{30.75,46.58},{30.38,46.03},{29.60,45.29},{29.15,45.46},{28.68,45.30},{28.23,45.49},{28.49,45.60},{28.66,45.94},{28.93,46.26},{28.86,46.44},{29.07,46.52},{29.17,46.38},{29.76,46.35},{30.02,46.42},{29.84,46.53},{29.91,46.67},{29.56,46.93},{29.42,47.35},{29.05,47.51},{29.12,47.85},{28.67,48.12},{28.26,48.16},{27.52,48.47},{26.86,48.37},{26.62,48.22},{26.20,48.22},{25.95,47.99},{25.21,47.89},{24.87,47.74},{24.40,47.98},{23.76,47.99},{23.14,48.10},{22.71,47.88},{22.64,48.15},{22.09,48.42},{22.28,48.83},{22.56,49.09},{22.78,49.03},{22.52,49.48},{23.43,50.31},{23.92,50.42},{24.03,50.71},{23.53,51.58},{24.01,51.62},{24.55,51.89},{25.33,51.91},{26.34,51.83},{27.45,51.59},{28.24,51.57},{28.62,51.43},{28.99,51.60},{29.25,51.37},{30.16,51.42},{30.56,51.32},{30.62,51.82},{30.93,52.04},{31.79,52.10}};
-static const struct { const char *n; double la, lo; } CITY[] = {
-    {"Kyiv",50.45,30.52},{"Kharkiv",49.99,36.23},{"Odesa",46.48,30.73},{"Dnipro",48.47,35.04},{"Lviv",49.84,24.03},
-    {"Donetsk",48.00,37.80},{"Zaporizhzhia",47.84,35.14},{"Kherson",46.64,32.62},{"Luhansk",48.57,39.31},{"Mariupol",47.10,37.54},
-    {"Sumy",50.91,34.80},{"Sevastopol",44.60,33.52},{"Kramatorsk",48.74,37.58},{"Pokrovsk",48.28,37.18},{"Chernihiv",51.49,31.29},
-    {"Mykolaiv",46.97,32.00},{"Melitopol",46.85,35.37},{"Kupiansk",49.71,37.61},{"Bakhmut",48.59,38.00},{"Kostiantynivka",48.53,37.71},
-    {"Huliaipole",47.66,36.26},{"Vovchansk",50.29,36.94},{"Izium",49.21,37.25},{"Lyman",48.99,37.80},{"Siversk",48.87,38.10},
-    {"Toretsk",48.40,37.85},{"Simferopol",44.95,34.10},{"Poltava",49.59,34.55},{"Vinnytsia",49.23,28.47},{"Kremenchuk",49.07,33.42},
-    {"Dobropillia",48.47,37.08},{"Orikhiv",47.57,35.79},{"Enerhodar",47.50,34.66},{"Berdiansk",46.76,36.80},{"Kerch",45.36,36.47}};
-static int cmpd(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return (x > y) - (x < y); }
-static double map_scale(int w, int h) {                 /* pixels per degree of latitude */
-    double a = w / 12.4, b = h / 8.5; return (a < b ? a : b) * mz;
-}
-static void fill_poly(uint8_t *px, int w, int h, double sc, double kx, const double (*const *ring)[2], const int *len, int nr, int cls) {
-    static double *xs; static int cap;
-    int tot = 0; double lo = 1e9, hi = -1e9;
-    for (int r = 0; r < nr; r++) { tot += len[r]; for (int i = 0; i < len[r]; i++) { double la = ring[r][i][1]; if (la < lo) lo = la; if (la > hi) hi = la; } }
-    if (cap < tot) { xs = xrealloc(xs, sizeof *xs * (size_t)tot); cap = tot; }
-    for (int y = 0; y < h; y++) {
-        double la = mlat - (y + 0.5 - h / 2.0) / sc; int n = 0;
-        if (la < lo || la > hi) continue;
-        for (int r = 0; r < nr; r++) for (int i = 0, j = len[r] - 1; i < len[r]; j = i++) {
-            const double *a = ring[r][i], *b = ring[r][j];
-            if ((a[1] > la) != (b[1] > la)) xs[n++] = ((a[0] + (la - a[1]) / (b[1] - a[1]) * (b[0] - a[0])) - mlon) * kx * sc + w / 2.0;
-        }
-        qsort(xs, (size_t)n, sizeof *xs, cmpd);
-        for (int i = 0; i + 1 < n; i += 2) {
-            double A = xs[i] < 0 ? 0 : xs[i], B = xs[i+1] > w ? w : xs[i+1];
-            for (int x = (int)ceil(A - 0.5); x + 0.5 < B; x++) if (x >= 0 && x < w) px[y * w + x] = (uint8_t)cls;
-        }
-    }
-}
-static void draw_map(void) {
-    int y0 = top_y() + 1, rows = bot_y() - y0 + 1, w = W, h = rows * 2; if (rows < 4) return;
-    double sc = map_scale(w, h), kx = cos(48.4 * M_PI / 180);
-    static const int COL[6] = {DEF, 160, 88, 179, 65, 238}; static const uint32_t SYM[6] = {' ', 0x2588, 0x2593, 0x2592, '+', 0xB7};
-    const char *nc = getenv("NO_COLOR"); bool mono = nc && *nc;
-    uint8_t *px = xcalloc((size_t)(w * h), 1);
-    const double (*ua)[2] = UA; int ul = sizeof UA / sizeof *UA;
-    fill_poly(px, w, h, sc, kx, &ua, &ul, 1, 5);
-    static const int ORDER[4] = {P_FREE, P_UNK, P_OLD, P_OCC};
-    for (int o = 0; o < 4; o++) for (int i = 0; i < D->npoly; i++)
-        if (D->poly[i].cls == ORDER[o]) fill_poly(px, w, h, sc, kx, (const double (*const *)[2])D->poly[i].ring, D->poly[i].len, D->poly[i].nring, ORDER[o]);
-    for (int y = 0; y < rows; y++) for (int x = 0; x < w; x++) {
-        int a = px[2 * y * w + x], b = px[(2 * y + 1) * w + x];
-        if (mono) t_cell(x, y0 + y, S_NORM, SYM[a && a != 5 ? a : b ? b : a]);
-        else if (a) t_cell(x, y0 + y, ST(COL[a], COL[b], 0), 0x2580);
-        else if (b) t_cell(x, y0 + y, ST(COL[b], DEF, 0), 0x2584);
-    }
-    bool *used = xcalloc((size_t)(w * rows), sizeof *used);
-    for (size_t i = 0; i < sizeof CITY / sizeof *CITY; i++) {
-        int x = (int)floor((CITY[i].lo - mlon) * kx * sc + w / 2.0), y = (int)floor(((mlat - CITY[i].la) * sc + h / 2.0) / 2);
-        int l = u_len(CITY[i].n) + 1; bool ok = y >= 0 && y < rows && x >= 0 && x + l < w;
-        for (int k = -1; ok && k <= l; k++) if (x + k >= 0 && x + k < w && used[y * w + x + k]) ok = false;
-        if (!ok) continue;
-        const char *s = CITY[i].n;
-        for (int k = 0; k < l; k++) {
-            int c = px[(2 * y + 1) * w + x + k]; used[y * w + x + k] = true;
-            t_cell(x + k, y0 + y, ST(c || mono ? 231 : DEF, mono ? DEF : COL[c], BOLD), k ? u_next(&s) : 0x2022);
-        }
-    }
-    free(used); free(px);
-    int x = 1, y = top_y();
-    const char *nm[4] = {"occupied 2022–", "before 2022", "unclear", "liberated"};
-    for (int i = 0; i < 4; i++) { t_cell(x, y, mono ? S_NORM : ST(COL[i+1], DEF, 0), mono ? SYM[i+1] : 0x2588); x = t_put(x + 2, y, S_NORM, nm[i]) + 2; }
-    if (D->nevent) t_put(x, y, S_DIM, fmt("%s", fdate(D->event[D->nevent-1].date)));
-    if (!D->npoly) t_put(2, y0 + 1, S_YEL, " The front line map has not been fetched yet.");
-}
 static void draw_areas(void) {
     int n = D->narea, y = top_y(), rows = bot_y() - y; list_fit(&fa, n, rows);
     if (!n) { t_put(1, y, S_DIM, "Area data has not been fetched yet."); return; }
@@ -491,23 +484,12 @@ static void draw_events(void) {
 }
 static bool key_front(int k) {
     if (k == K_ENTER) { frsub = (frsub + 1) % 3; return true; }
-    if (frsub == 1) return list_key(&fa, k, D->narea);
-    if (frsub == 2) return list_key(&fe, k, D->nevent);
-    double st = 1.2 / mz;
-    switch (k) {
-    case K_LEFT: mlon -= st * 1.6; break; case K_RIGHT: mlon += st * 1.6; break;
-    case K_UP: mlat += st; break;         case K_DOWN: mlat -= st; break;
-    case '+': case '=': if (mz < 60) mz *= 1.5; break;
-    case '-': if (mz > 1.01) mz /= 1.5; break;
-    case '0': case K_HOME: mz = 1; mlon = 31.2; mlat = 48.35; break;
-    case 'e': mz = 3; mlon = 37.2; mlat = 48.5; break;
-    default: return false;
+    if (k == 'm' && frsub) {
+        if (frsub == 1 && D->narea) map_show(D->area[D->narea - 1 - fa.cur].date);
+        if (frsub == 2 && D->nevent) map_show(D->event[D->nevent - 1 - fe.cur].date);
+        frsub = 0; return true;
     }
-    if (mlon < 22) mlon = 22;
-    if (mlon > 41) mlon = 41;
-    if (mlat < 44) mlat = 44;
-    if (mlat > 53) mlat = 53;
-    return true;
+    return frsub == 0 ? map_key(k) : frsub == 1 ? list_key(&fa, k, D->narea) : list_key(&fe, k, D->nevent);
 }
 
 /* ---------------------------------------------------------------- 7 confirmed */
@@ -544,7 +526,7 @@ static void draw_oryx(void) {
 }
 
 /* ---------------------------------------------------------------- 8 records */
-static int rcat;
+static int rcat; static bool mstones;
 static int cmp_inc(const void *a, const void *b) {
     const Day *x = &D->day[*(const int *)a], *y = &D->day[*(const int *)b];
     return x->inc[rcat] != y->inc[rcat] ? (y->inc[rcat] > x->inc[rcat]) - (y->inc[rcat] < x->inc[rcat]) : y->date - x->date;
@@ -552,12 +534,28 @@ static int cmp_inc(const void *a, const void *b) {
 static int cmp_psum(const void *a, const void *b) {
     const Period *x = a, *y = b; return (y->sum[rcat] > x->sum[rcat]) - (y->sum[rcat] < x->sum[rcat]);
 }
+static void draw_stones(void) {
+    int y = top_y();
+    t_put(1, y, S_HEAD, "Next milestones"); t_put(18, y++, S_DIM, "at the average pace of the last 30 days");
+    t_putr(26, y, 11, S_DIM, "total"); t_putr(37, y, 11, S_DIM, "next"); t_putr(48, y, 9, S_DIM, "left"); t_putr(57, y, 8, S_DIM, "per day"); t_putr(65, y, 13, S_DIM, "expected");
+    if (W >= 110) t_put(82, y, S_DIM, "previous");
+    for (int c = 0; c < NC && y < bot_y(); c++) {
+        Milestone m; if (!milestone(D, c, &m)) continue;
+        y++; t_putw(1, y, 25, c ? S_NORM : S_BOLD, CAT[c]);
+        t_putr(26, y, 11, S_NORM, num(m.total)); t_putr(37, y, 11, S_BOLD, num(m.next)); t_putr(48, y, 9, S_NORM, num(m.left));
+        t_putr(57, y, 8, S_NORM, dec1(m.rate)); t_putr(65, y, 13, m.eta == NA ? S_DIM : S_YEL, fdate(m.eta));
+        if (W >= 110 && m.passed_date != NA) t_put(82, y, S_DIM, fmt("%s on %s", num(m.passed), fdate(m.passed_date)));
+    }
+    if (y + 2 <= bot_y()) t_putw(1, y + 2, W - 2, S_DIM, "These are projections, not forecasts: the pace changes from week to week.");
+}
 static void draw_rec(void) {
+    if (mstones) { draw_stones(); return; }
     int y = top_y(), n = 0, *ix = xcalloc((size_t)D->nday, sizeof *ix), last = D->nday - 1;
     for (int i = 0; i < D->nday; i++) if (D->day[i].inc[rcat] != NA && D->day[i].inc[rcat] > 0) ix[n++] = i;
     if (n) qsort(ix, (size_t)n, sizeof *ix, cmp_inc);
     int x = t_put(1, y, S_SEL, fmt(" ← %s → ", CAT[rcat]));
-    t_put(x + 2, y, S_DIM, fmt("total %s", num(D->day[last].tot[rcat])));
+    x = t_put(x + 2, y, S_DIM, fmt("total %s", num(D->day[last].tot[rcat])));
+    Milestone ms; if (milestone(D, rcat, &ms) && ms.eta != NA) t_put(x, y, S_DIM, fmt(" · %s expected %s", num(ms.next), fdate(ms.eta)));
     y += 2;
     t_put(1, y, S_HEAD, "Highest days");
     for (int i = 0; i < n && y + 1 + i <= bot_y(); i++) {
@@ -634,6 +632,34 @@ static bool key_news(int k) {
     return list_key(&nl, k, D->nnews);
 }
 
+/* ---------------------------------------------------------------- / search */
+static char query[64]; static List sl; static bool from_find; static int old_sub;
+static void draw_find(void) {
+    Hit *h; int n = search(D, query, &h), y = top_y(), rows = bot_y() - y - 1; list_fit(&sl, n, rows);
+    int x = t_put(1, y, S_HEAD, "Search "); x = t_put(x, y, S_BOLD, query);
+    t_put(x + 2, y, S_DIM, n == 1 ? "1 match in news and front line events" : fmt("%s matches in news and front line events", num(n)));
+    if (!n) t_put(1, y + 2, S_NORM, "Nothing found. Place names are in English, for example Pokrovsk.");
+    for (int i = 0; i < rows && sl.top + i < n; i++) {
+        const Hit *a = &h[sl.top + i]; int yy = y + 2 + i;
+        t_putr(1, yy, 11, S_DIM, fdate((int)((a->t + 7200) / 86400)));
+        t_putw(14, yy, 11, a->news ? S_BLUE : S_RED, a->news ? D->news[a->i].src : "Front line");
+        t_putw(26, yy, W - 28, S_NORM, hit_text(D, a, query));
+        if (sl.top + i == sl.cur) t_restyle(0, yy, W - 1, S_SEL);
+    }
+    scrollbar(W - 1, y + 2, rows, &sl, n);
+    free(h);
+}
+static bool key_find(int k) {
+    Hit *h; int n = search(D, query, &h); bool r = true;
+    if (k == K_ENTER && n) {
+        clampi(&sl.cur, 0, n - 1); from_find = true;
+        if (h[sl.cur].news) { view = V_NEWS; nl.cur = h[sl.cur].i; reading = true; rtop = 0; }
+        else { view = V_FRONT; old_sub = frsub; frsub = 2; fe.cur = D->nevent - 1 - h[sl.cur].i; }
+    } else r = list_key(&sl, k, n);
+    free(h);
+    return r;
+}
+
 /* ---------------------------------------------------------------- ? help */
 static int htop;
 static const char *HELP =
@@ -641,9 +667,12 @@ static const char *HELP =
 "1–9 or Tab: change view.  ?: this help.  q: quit.\n"
 "Arrows, PgUp/PgDn, Home/End: browse.  Enter: open or switch subview.  Esc: back.\n"
 "g: go to a date, for example 2024-08-06 or 6.8.2024 (day first).  r: fetch fresh data now.\n"
+"/: search news and front line events. Enter opens a match, Esc returns to the results.\n"
 "+ and −: shorter or longer periods (views 3, 4 and 5), zoom on the map.\n"
 "Periods: a switches between sum and daily average.  Chart: up/down changes the category, c shows the running total.\n"
-"Front: e zooms in on the eastern front, 0 shows the whole country.\n"
+"Chart comparisons: m moving average, y the same period a year earlier, x another category (press again for the next one; it has its own scale).\n"
+"Front line map: PgUp/PgDn go back and forward by a month, Home/End to the first and newest map. d chooses the changes to highlight: in a month, in a year or none. e zooms in on the eastern front, 0 shows the whole country. In the area and event lists m opens the map of that month.\n"
+"Records: Enter shows the next milestones.\n"
 "\n"
 "HOW TO READ THE FIGURES\n"
 "Losses are claims by the General Staff of Ukraine. They are estimates by a party to the war and have not been independently verified. Personnel losses include both killed and wounded, so the figure is not a death toll.\n"
@@ -652,7 +681,7 @@ static const char *HELP =
 "In the overview, \"change\" compares the average of the last 30 days with the 30 days before them. \"Rank\" tells how high the day ranks in the whole war.\n"
 "Confirmed losses (Oryx) are counted from photos and videos. They are a minimum: real losses are higher on both sides.\n"
 "Air raid figures are based on reports by the Ukrainian Air Force, and the dataset is updated with a delay. A missing day does not prove that there were no attacks.\n"
-"Occupied areas come from the DeepState map. The monthly change also includes later refinements to the map. The outline of the country is only approximate.\n"
+"Occupied areas come from the DeepState map. The monthly change also includes later refinements to the map. The outline of the country is only approximate. Highlighted changes on the map include refinements too. Older maps are downloaded when first viewed, about 0.5 MB each.\n"
 "UN civilian casualty figures include verified cases only, and the real number is higher. They were entered into the program by hand.\n"
 "\n"
 "SOURCES\n"
@@ -674,17 +703,19 @@ static void draw_help(void) {
 }
 
 /* ---------------------------------------------------------------- frame */
-static bool prompt; static char pbuf[16];
+static enum { P_NO, P_DATE, P_FIND } prompt; static char pbuf[64];
 void v_draw(void) {
     static const char *LN[9] = {"Overview","Days","Periods","Chart","Air raids","Front line","Confirmed","Records","News"};
     static const char *SN[9] = {"Overview","Days","Periods","Chart","Raids","Front","Oryx","Records","News"};
     static const char *HK[NVIEW] = {
-        "1–9 view  g go to date  r refresh  ? help  q quit",
+        "1–9 view  g go to date  / search  r refresh  ? help  q quit",
         "↑↓ day  ←→ columns  Enter details  g go to date  ? help  q quit",
         "↑↓ period  +/− period length  a sum/average  ←→ columns  Enter days",
-        "↑↓ category  ←→ time  +/− period length  c running total  Enter days",
+        "↑↓ category  ←→ time  +/− period  c total  m average  y year ago  x compare",
         "↑↓ time  +/− period length  Enter day details  ? help", NULL,
-        "↑↓ browse  ? help and sources", "←→ category  ? help", "↑↓ story  Enter read  ? help", "↑↓ scroll  Esc back"};
+        "↑↓ browse  ? help and sources", "←→ category  Enter milestones  ? help", "↑↓ story  Enter read  / search  ? help", "↑↓ scroll  Esc back",
+        "↑↓ match  Enter open  / new search  Esc back"};
+    map_want[0] = map_want[1] = 0;
     t_clear();
     if (W < 60 || H < 16) { t_put(0, 0, S_BOLD, "The window is too small."); t_put(0, 1, S_NORM, fmt("Now %d×%d, at least 60×16 needed.", W, H)); return; }
     t_fill(0, 0, W, S_BAR, ' ');
@@ -695,7 +726,7 @@ void v_draw(void) {
     x = 0;
     for (int i = 0; i < 9; i++) x = t_put(x, 1, i == view ? S_SEL : S_DIM, fmt(" %d %s ", i + 1, W >= 104 ? LN[i] : SN[i])) - (W < 90 ? 1 : 0);
 
-    if (!D->nday && view != V_HELP && view != V_NEWS) {
+    if (!D->nday && view != V_HELP && view != V_NEWS && view != V_FIND) {
         t_put(2, 3, S_BOLD, "No data yet.");
         t_put(2, 4, S_NORM, *v_status ? "The first download takes about half a minute." : "Press r to download the data.");
     } else switch (view) {
@@ -703,14 +734,16 @@ void v_draw(void) {
         case V_PER: draw_per(); break;     case V_CHART: draw_chart(); break;
         case V_RAIDS: draw_raids(); break; case V_ORYX: draw_oryx(); break;
         case V_REC: draw_rec(); break;     case V_NEWS: draw_news(); break;
-        case V_HELP: draw_help(); break;
-        case V_FRONT: if (frsub == 0) draw_map(); else if (frsub == 1) draw_areas(); else draw_events(); break;
+        case V_HELP: draw_help(); break;   case V_FIND: draw_find(); break;
+        case V_FRONT: if (frsub == 0) map_draw(top_y(), bot_y()); else if (frsub == 1) draw_areas(); else draw_events(); break;
     }
     t_fill(0, H - 1, W, S_BAR, ' ');
-    if (prompt) { x = t_put(1, H - 1, ST(220, 24, BOLD), "Date (YYYY-MM-DD or D.M.YYYY): "); x = t_put(x, H - 1, S_BAR, pbuf); t_cell(x, H - 1, S_BAR, '_'); return; }
-    const char *h = view == V_FRONT ? (frsub == 0 ? "arrows move  +/− zoom  e eastern front  0 whole country  Enter areas"
-                  : frsub == 1 ? "↑↓ month  Enter events  ? help" : "↑↓ event  Enter map  ? help")
+    if (prompt) { x = t_put(1, H - 1, ST(220, 24, BOLD), prompt == P_FIND ? "Search: " : "Date (YYYY-MM-DD or D.M.YYYY): "); x = t_put(x, H - 1, S_BAR, pbuf); t_cell(x, H - 1, S_BAR, '_'); return; }
+    const char *h = view == V_FRONT ? (frsub == 0 ? "PgUp/PgDn month  d changes  arrows move  +/− zoom  e east  0 all  Enter areas"
+                  : frsub == 1 ? "↑↓ month  m map of the month  Enter events  ? help"
+                  : from_find ? "↑↓ event  m map of the month  Esc search results" : "↑↓ event  m map of the month  / search  Enter map")
                   : view == V_NEWS && reading ? "↑↓ scroll  ←→ previous/next  Esc back"
+                  : view == V_REC && mstones ? "Enter or Esc records  ? help"
                   : view == V_DAYS && daydet && W < 124 ? "← previous day  → next day  Esc list  g go to date" : HK[view];
     t_putw(1, H - 1, W - 2, S_BAR, h);
 }
@@ -718,21 +751,37 @@ void v_draw(void) {
 int v_key(int k) {
     if (prompt) {
         size_t n = strlen(pbuf);
-        if (k == K_ESC) prompt = false;
-        else if (k == K_BS) { if (n) pbuf[n-1] = 0; }
-        else if (k == K_ENTER) {
-            int d = parse_user_date(pbuf); prompt = false;
+        if (k == K_ESC) prompt = P_NO;
+        else if (k == K_BS) { while (n && (pbuf[n-1] & 0xC0) == 0x80) n--; if (n) pbuf[n-1] = 0; }
+        else if (k == K_ENTER && prompt == P_FIND) {
+            prompt = P_NO;
+            if (pbuf[strspn(pbuf, " ")]) { memcpy(query, pbuf, sizeof query); sl = (List){0, 0}; view = V_FIND; from_find = false; }
+        } else if (k == K_ENTER) {
+            int d = parse_user_date(pbuf); prompt = P_NO;
             if (d == NA) { if (n) snprintf(v_status, sizeof v_status, "Date not recognised"); }
-            else { daysel = d; if (D->nday && d < D->day[0].date) daysel = D->day[0].date; view = V_DAYS; }
-        } else if (n < sizeof pbuf - 1 && ((k >= '0' && k <= '9') || k == '.' || k == '-' || k == '/')) { pbuf[n] = (char)k; pbuf[n+1] = 0; }
+            else { daysel = d; if (D->nday && d < D->day[0].date) daysel = D->day[0].date; view = V_DAYS; from_find = false; }
+        } else if (n < (prompt == P_FIND ? sizeof pbuf - 1 : 15) &&
+                   (prompt == P_FIND ? k >= ' ' && k < 256 && k != 127 : (k >= '0' && k <= '9') || k == '.' || k == '-' || k == '/')) {
+            pbuf[n] = (char)k; pbuf[n+1] = 0;
+        }
         return V_OK;
     }
     bool used = false;
     if (view == V_FRONT && k == '0') return key_front(k), V_OK;
     if (k == 'q' || k == 'Q') return V_QUIT;
     if (k == 'r') return V_REFRESH;
-    if (k == 'g' && D->nday) { prompt = true; pbuf[0] = 0; return V_OK; }
-    if (k >= '1' && k <= '9') { view = k - '1'; return V_OK; }
+    if (k == 'g' && D->nday) { prompt = P_DATE; pbuf[0] = 0; return V_OK; }
+    if (k == '/') { prompt = P_FIND; pbuf[0] = 0; return V_OK; }
+    if (k >= '1' && k <= '9') { view = k - '1'; from_find = false; return V_OK; }
+    if (k == K_TAB || k == K_BTAB) from_find = false;
+    if (from_find && k == K_ESC && (view == V_FRONT || view == V_NEWS)) {
+        if (view == V_FRONT) frsub = old_sub;
+        view = V_FIND; reading = from_find = false; return V_OK;
+    }
+    if (view == V_FIND) {
+        if (k == K_TAB || k == K_BTAB || k == K_ESC) { view = V_OVER; return V_OK; }
+        if (key_find(k)) return V_OK;
+    }
     if (k == K_TAB)  { view = view >= V_NEWS ? 0 : view + 1; return V_OK; }
     if (k == K_BTAB) { view = view == 0 || view > V_NEWS ? V_NEWS : view - 1; return V_OK; }
     if (k == '?' || k == 'h') { if (view != V_HELP) { prev_view = view; view = V_HELP; htop = 0; } else view = prev_view; return V_OK; }
@@ -744,16 +793,18 @@ int v_key(int k) {
         else if (k == K_PGDN || k == ' ') htop += H - 6;
         return V_OK;
     }
-    if (view == V_NEWS) { key_news(k); return V_OK; }
+    if (view == V_NEWS) { key_news(k); if (!reading) from_find = false; return V_OK; }
     if (!D->nday) return V_OK;
     switch (view) {
     case V_DAYS: used = key_days(k); break;   case V_PER: used = key_per(k); break;
     case V_CHART: used = key_chart(k); break; case V_RAIDS: used = key_raids(k); break;
     case V_FRONT: used = key_front(k); break; case V_ORYX: used = list_key(&ol, k, D->noryx); break;
     case V_REC:
+        if (k == K_ENTER) { mstones = !mstones; return V_OK; }
+        if (mstones && k == K_ESC) { mstones = false; return V_OK; }
         if (k == K_LEFT || k == K_UP) rcat = (rcat + NC - 1) % NC;
-        else if (k == K_RIGHT || k == K_DOWN) rcat = (rcat + 1) % NC;
-        used = true; break;
+        if (k == K_RIGHT || k == K_DOWN) rcat = (rcat + 1) % NC;
+        break;
     }
     if (!used && k == K_ESC) view = V_OVER;
     return V_OK;
