@@ -145,7 +145,10 @@ static const char *missing(long long id) {
 }
 void map_draw(int y0, int y1) {
     int top = y0 + 2, rows = y1 - top + 1, w = W, h = rows * 2; if (rows < 4) return;
-    static const int COL[NP] = {DEF, 160, 88, 179, 65, 238, 214, 45};
+    /* tmux and screen reduce these to 8 colours if the terminal outside claims no
+     * more. They are chosen to stay distinct: red, magenta, white, green, blue,
+     * yellow and cyan. */
+    static const int COL[NP] = {DEF, 160, 53, 250, 65, 60, 226, 51};
     static const uint32_t SYM[NP] = {' ', 0x2588, 0x2593, 0x2592, '+', 0xB7, 'X', 'o'};
     const char *nc = getenv("NO_COLOR"); bool mono = nc && *nc;
     if (!D->nmend) { t_put(1, y0, S_DIM, "The front line map has not been fetched yet."); return; }
@@ -177,7 +180,7 @@ void map_draw(int y0, int y1) {
         for (int k = 0; k < l; k++) {
             int p = m.px[(2 * y + 1) * w + x + k]; used[y * w + x + k] = true;
             bool light = p == P_NEW || p == P_LOST || p == P_UNK;
-            t_cell(x + k, top + y, ST(light && !mono ? 16 : p || mono ? 231 : DEF, mono ? DEF : COL[p], BOLD), k ? u_next(&c) : 0x2022);
+            t_cell(x + k, top + y, ST(light && !mono ? 16 : p || mono ? 231 : DEF, mono ? DEF : COL[p], light && !mono ? 0 : BOLD), k ? u_next(&c) : 0x2022);
         }
     }
     free(used); free(m.px);

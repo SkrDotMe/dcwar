@@ -14,7 +14,7 @@ enum { BOLD = 1, REV = 2, UNDER = 4 };
 #define S_HEAD  ST(33, DEF, BOLD)
 #define S_RED   ST(167, DEF, 0)
 #define S_GREEN ST(71, DEF, 0)
-#define S_YEL   ST(178, DEF, 0)
+#define S_YEL   ST(184, DEF, 0)
 #define S_BLUE  ST(33, DEF, 0)
 #define S_SEL   ST(231, 25, BOLD)
 #define S_BAR   ST(231, 24, 0)
