@@ -2,7 +2,7 @@ CC      ?= cc
 CFLAGS  ?= -O2 -g
 WARN     = -std=c11 -Wall -Wextra -Wshadow
 HARD     = -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fPIE
-PREFIX  ?= $(HOME)/.local
+PREFIX  ?= /usr/local
 OBJ      = $(patsubst src/%.c,build/%.o,$(wildcard src/*.c))
 
 dcwar: $(OBJ)
