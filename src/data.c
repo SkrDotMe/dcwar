@@ -7,12 +7,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-const char *CAT[NC] = {"Henkilöstö","Panssarivaunut","Panssariajoneuvot","Tykistö","Dronet",
-    "Ajoneuvot ja säiliöautot","Raketinheittimet","Ilmatorjunta","Risteilyohjukset","Lentokoneet",
-    "Helikopterit","Erikoiskalusto","Maarobotit","Alukset","Sukellusveneet"};
-const char *CATS[NC] = {"Henkil.","Panssv.","Panssaj.","Tykistö","Dronet","Ajoneuv.","Raketinh.",
-    "Ilmatorj.","Ohjukset","Lentok.","Helikop.","Erikoisk.","Robotit","Alukset","Sukellusv."};
-const char *UNIT[NU] = {"päivä","viikko","kuukausi","vuosineljännes","vuosi"};
+const char *CAT[NC] = {"Personnel","Tanks","Armoured vehicles","Artillery","Drones",
+    "Vehicles and fuel tanks","Rocket launchers (MLRS)","Air defence","Cruise missiles","Aircraft",
+    "Helicopters","Special equipment","Ground robots","Ships","Submarines"};
+const char *CATS[NC] = {"Personnel","Tanks","Armoured","Artillery","Drones","Vehicles","MLRS",
+    "Air def.","Missiles","Aircraft","Helicop.","Special","Robots","Ships","Subs"};
+const char *UNIT[NU] = {"day","week","month","quarter","year"};
 
 #define PUSH(arr, n) (((n) & ((n) - 1)) == 0 ? \
     (void)((arr) = xrealloc((arr), sizeof *(arr) * (size_t)((n) ? (n) * 2 : 1))) : (void)0, \
@@ -23,7 +23,7 @@ static int jint(const JNode *o, const char *k) {
     return n && n->t == J_NUM && fabs(n->n) < 2e9 ? (int)n->n : NA;
 }
 
-/* --- tappiot --- */
+/* --- losses --- */
 static int cmp_day(const void *a, const void *b) { return ((const Day *)a)->date - ((const Day *)b)->date; }
 static void load_losses(Data *d) {
     static const char *KEY[NC] = {NULL,"tank","APC","field artillery","drone","vehicles and fuel tanks",
@@ -46,7 +46,7 @@ static void load_losses(Data *d) {
             for (int c = 0; c < NC; c++) x->tot[c] = x->inc[c] = NA;
         }
         for (int c = 1; c < NC; c++) x->tot[c] = jint(r, KEY[c]);
-        if (x->tot[C_VEH] == NA) {      /* ennen 1.5.2022 kaksi erillistä luokkaa */
+        if (x->tot[C_VEH] == NA) {      /* two separate categories before 1 May 2022 */
             int a = jint(r, "military auto"), b = jint(r, "fuel tank");
             if (a != NA && b != NA) x->tot[C_VEH] = a + b;
         }
@@ -54,15 +54,15 @@ static void load_losses(Data *d) {
         if (*g && !x->dir) x->dir = xstrdup(g);
     }
     if (d->nday) qsort(d->day, (size_t)d->nday, sizeof *d->day, cmp_day);
-    /* Samat päivät pois, ettei mikään summaudu kahdesti. */
+    /* Drop duplicate days so that nothing is counted twice. */
     int n = 0;
     for (int i = 0; i < d->nday; i++) {
         if (n && d->day[n-1].date == d->day[i].date) { free(d->day[i].dir); continue; }
         d->day[n++] = d->day[i];
     }
     d->nday = n;
-    /* Uusin raportti voi näkyä toisessa rajapinnassa ennen päätietokantaa.
-     * Lisätään se vain, jos se on täsmälleen seuraava päivä. */
+    /* The newest report can appear in another API before the main dataset.
+     * Add it only if it is exactly the next day. */
     static const char *LK[NC] = {"personnel_units","tanks","armoured_fighting_vehicles","artillery_systems","uav_systems",
         "vehicles_fuel_tanks","mlrs","aa_warfare_systems","cruise_missiles","planes","helicopters","special_military_equip",
         "atgm_srbm_systems","warships_cutters","submarines"};
@@ -78,14 +78,14 @@ static void load_losses(Data *d) {
     for (int i = 1; i < n; i++) for (int c = 0; c < NC; c++)
         if (d->day[i].tot[c] != NA && d->day[i-1].tot[c] != NA)
             d->day[i].inc[c] = d->day[i].tot[c] - d->day[i-1].tot[c];
-    /* Sukellusveneluokka lisättiin vasta ensimmäisen tapauksen yhteydessä. */
+    /* The submarine category was added only with the first case. */
     for (int i = 1; i < n; i++)
         if (d->day[i].tot[C_SUB] != NA && d->day[i-1].tot[C_SUB] == NA) d->day[i].inc[C_SUB] = d->day[i].tot[C_SUB];
     j_free(&e); j_free(&p);
 }
 
 /* --- CSV --- */
-/* Lukee yhden tietueen paikallaan; palauttaa kenttien määrän tai -1 lopussa. */
+/* Reads one record in place; returns the number of fields, or -1 at the end. */
 static int csv_row(char **pp, char **f, int max) {
     char *p = *pp; int n = 0;
     if (!*p) return -1;
@@ -142,14 +142,12 @@ static void load_raids(Data *d) {
         RaidModel *r = PUSH(d->model, d->nmodel); r->date = dt; r->launched = l;
         r->destroyed = cnt(f[3]); if (r->destroyed == NA) r->destroyed = 0;
         r->model = clean_html(f[1], strlen(f[1]));
-        if (!strcmp(r->model, "Unknown UAV")) { free(r->model); r->model = xstrdup("Tuntematon drone"); }
-        else if (!strcmp(r->model, "Reconnaissance UAV")) { free(r->model); r->model = xstrdup("Tiedusteludrone"); }
     }
     free(b);
     if (d->nmodel) qsort(d->model, (size_t)d->nmodel, sizeof *d->model, cmp_model);
 }
 
-/* --- rintama --- */
+/* --- front line --- */
 static int cmp_event(const void *a, const void *b) {
     const Event *x = a, *y = b; return (x->t > y->t) - (x->t < y->t);
 }
@@ -160,11 +158,11 @@ static void load_front(Data *d) {
         JNode *id = j_get(e, "id");
         if (dt == NA || !id || id->t != J_NUM || !(id->n > 0 && id->n < 1e15)) continue;
         sscanf(c + 10, "T%2d:%2d", &H, &M);
-        const char *t = j_str(e, "descriptionEn"); if (!*t) t = j_str(e, "description");
+        const char *t = j_str(e, "descriptionEn"); if (!*t) t = "Map updated (no description in English).";
         time_t tt = (time_t)dt * 86400 + H * 3600 + M * 60;
         if (*t) {
             Event *v = PUSH(d->event, d->nevent);
-            v->t = tt; v->date = (int)((tt + 7200) / 86400);    /* Kiovan talviaika */
+            v->t = tt; v->date = (int)((tt + 7200) / 86400);    /* Kyiv winter time */
             v->text = clean_html(t, strlen(t));
         }
         long long iid = (long long)id->n;
@@ -184,7 +182,7 @@ static void load_front(Data *d) {
     }
     j_free(&h);
     if (d->nevent) qsort(d->event, (size_t)d->nevent, sizeof *d->event, cmp_event);
-    /* Samasta kuukaudesta vain viimeinen tilanne. */
+    /* Keep only the last snapshot of each month. */
     int k = 0;
     for (int i = 0; i < d->narea; i++) {
         if (k && period_start(d->area[k-1].date, U_MONTH) == period_start(d->area[i].date, U_MONTH)) k--;
@@ -218,24 +216,26 @@ static void load_front(Data *d) {
     j_free(&g);
 }
 
-/* --- kuvista vahvistetut tappiot (Oryx) --- */
-static const char *oryx_fi(const char *s) {
-    static const char *T[][2] = {{"All Types","Kaikki yhteensä"},{"Tanks","Panssarivaunut"},
-        {"Armoured Fighting Vehicles","Panssaroidut taisteluajoneuvot"},{"Infantry Fighting Vehicles","Rynnäkköpanssarivaunut"},
-        {"Armoured Personnel Carriers","Miehistönkuljetusvaunut"},{"Mine-Resistant Ambush Protected","Miinasuojatut ajoneuvot"},
-        {"Infantry Mobility Vehicles","Jalkaväen ajoneuvot"},{"Command Posts And Communications Stations","Komento- ja viestiasemat"},
-        {"Engineering Vehicles And Equipment","Pioneerikalusto"},{"Unmanned Ground Vehicles","Maarobotit"},
-        {"Self-Propelled Anti-Tank Missile Systems","Itseliikkuvat pst-ohjukset"},
-        {"Artillery Support Vehicles And Equipment","Tykistön tukikalusto"},{"Towed Artillery","Vedettävä tykistö"},
-        {"Artillery and Missile Support Vehicles And Equipment","Tykistön tukikalusto"},{"Rocket and Missile Artillery","Raketti- ja ohjustykistö"},
-        {"Self-Propelled Artillery","Itseliikkuva tykistö"},{"Multiple Rocket Launchers","Raketinheittimet"},
-        {"Anti-Aircraft Guns","Ilmatorjuntatykit"},{"Self-Propelled Anti-Aircraft Guns","Itseliikkuvat it-tykit"},
-        {"Surface-To-Air Missile Systems","Ilmatorjuntaohjukset"},{"Radars","Tutkat"},{"Radars And Communications Equipment","Tutkat ja viestikalusto"},
-        {"Jammers And Deception Systems","Häirintälaitteet"},{"Aircraft","Lentokoneet"},{"Helicopters","Helikopterit"},
-        {"Unmanned Combat Aerial Vehicles","Taisteludronet"},{"Reconnaissance Unmanned Aerial Vehicles","Tiedusteludronet"},
-        {"Naval Ships","Alukset ja sukellusveneet"},{"Naval Ships and Submarines","Alukset ja sukellusveneet"},{"Logistics Trains","Huoltojunat"},
-        {"Trucks, Vehicles and Jeeps","Kuorma-autot ja ajoneuvot"},{"Trucks and similar vehicles","Kuorma-autot ja ajoneuvot"},
-        {"Trucks, Vehicles, and Jeeps","Kuorma-autot ja ajoneuvot"}};
+/* --- visually confirmed losses (Oryx) --- */
+/* The two countries' tables name some categories differently. */
+static const char *oryx_name(const char *s) {
+    static const char *T[][2] = {{"All Types","All types"},
+        {"Armoured Fighting Vehicles","Armoured fighting vehicles"},{"Infantry Fighting Vehicles","Infantry fighting vehicles"},
+        {"Armoured Personnel Carriers","Armoured pers. carriers"},{"Mine-Resistant Ambush Protected","MRAP vehicles"},
+        {"Infantry Mobility Vehicles","Infantry mobility vehicles"},{"Command Posts And Communications Stations","Command and comms posts"},
+        {"Engineering Vehicles And Equipment","Engineering vehicles"},{"Unmanned Ground Vehicles","Unmanned ground vehicles"},
+        {"Self-Propelled Anti-Tank Missile Systems","Self-propelled ATGMs"},
+        {"Artillery Support Vehicles And Equipment","Artillery support vehicles"},
+        {"Artillery and Missile Support Vehicles And Equipment","Artillery support vehicles"},
+        {"Towed Artillery","Towed artillery"},{"Self-Propelled Artillery","Self-propelled artillery"},
+        {"Multiple Rocket Launchers","Rocket/missile artillery"},{"Rocket and Missile Artillery","Rocket/missile artillery"},
+        {"Anti-Aircraft Guns","Anti-aircraft guns"},{"Self-Propelled Anti-Aircraft Guns","Self-propelled AA guns"},
+        {"Surface-To-Air Missile Systems","Surface-to-air missiles"},{"Radars And Communications Equipment","Radars and comms equipment"},
+        {"Jammers And Deception Systems","Jammers"},{"Unmanned Combat Aerial Vehicles","Combat drones"},
+        {"Reconnaissance Unmanned Aerial Vehicles","Reconnaissance drones"},
+        {"Naval Ships","Ships and submarines"},{"Naval Ships and Submarines","Ships and submarines"},{"Logistics Trains","Logistics trains"},
+        {"Trucks, Vehicles and Jeeps","Trucks and other vehicles"},{"Trucks and similar vehicles","Trucks and other vehicles"},
+        {"Trucks, Vehicles, and Jeeps","Trucks and other vehicles"}};
     for (size_t i = 0; i < sizeof T / sizeof *T; i++) if (!strcasecmp(T[i][0], s)) return T[i][1];
     return s;
 }
@@ -245,7 +245,7 @@ static void load_oryx(Data *d) {
     if (b) while ((n = csv_row(&p, f, 12)) >= 0) {
         if (n < 10 || !strncmp(f[2], "Losses of", 9)) continue;
         bool ru = !strcmp(f[1], "Russia"); if (!ru && strcmp(f[1], "Ukraine")) continue;
-        char *en = clean_html(f[2], strlen(f[2])); const char *nm = oryx_fi(en); Oryx *o = NULL;
+        char *en = clean_html(f[2], strlen(f[2])); const char *nm = oryx_name(en); Oryx *o = NULL;
         for (int i = 0; i < d->noryx; i++) if (!strcmp(d->oryx[i].name, nm)) o = &d->oryx[i];
         if (!o) { o = PUSH(d->oryx, d->noryx); o->name = xstrdup(nm); }
         free(en);
@@ -257,7 +257,7 @@ static void load_oryx(Data *d) {
     free(b);
 }
 
-/* --- uutiset --- */
+/* --- news --- */
 static time_t rss_time(const char *s) {
     static const char *MO = "JanFebMarAprMayJunJulAugSepOctNovDec";
     int D, Y, h, m, sec = 0; char mon[4], z[8] = ""; const char *c = strchr(s, ','); if (c) s = c + 1;
@@ -314,7 +314,7 @@ Data *data_load(void) {
     load_feed(d, "up.rss", "Ukr. Pravda", NULL);
     load_feed(d, "ki.rss", "Kyiv Indep.", NULL);
     load_feed(d, "ukrinform.rss", "Ukrinform", NULL);
-    load_feed(d, "yle.rss", "Yle", "Ukraina");
+    load_feed(d, "yle_news.rss", "Yle News", "Ukrain");
     if (d->nnews) qsort(d->news, (size_t)d->nnews, sizeof *d->news, cmp_news);
     return d;
 }
@@ -333,7 +333,7 @@ void data_free(Data *d) {
     free(d->oryx); free(d->news); free(d->poly); free(d);
 }
 
-/* --- jaksot ja tunnusluvut --- */
+/* --- periods and statistics --- */
 int period_start(int day, Unit u) {
     int y, m, d; day_to_ymd(day, &y, &m, &d);
     switch (u) {
@@ -360,7 +360,7 @@ int build_periods(const Data *d, Unit u, Period **out) {
         Period *p = &a[n-1]; p->end = x->date; p->ndays++;
         for (int c = 0; c < NC; c++) {
             if (x->inc[c] != NA) { p->sum[c] += x->inc[c]; p->known[c]++; }
-            else if (i == 0 && x->tot[c] != NA) { p->sum[c] += x->tot[c]; p->known[c]++; }  /* sodan ensimmäinen raportti */
+            else if (i == 0 && x->tot[c] != NA) { p->sum[c] += x->tot[c]; p->known[c]++; }  /* the first report of the war */
             if (x->tot[c] != NA) p->tot[c] = x->tot[c];
         }
         while (r < d->nraid && d->raid[r].date < x->date) r++;
@@ -376,9 +376,10 @@ const char *period_name(const Period *p, Unit u, bool lng) {
     int y, m, d, w; day_to_ymd(p->start, &y, &m, &d);
     switch (u) {
     case U_WEEK:  iso_week(p->start, &y, &w);
-                  return lng ? fmt("viikko %d/%d (%s–%s)", w, y, fdate(p->start), fdate(p->end)) : fmt("vko %d/%d", w, y);
-    case U_MONTH: return lng ? fmt("%s %d", MONTHS[m-1], y) : fmt("%d/%d", m, y);
-    case U_QUART: return lng ? fmt("%d. neljännes %d", (m-1)/3+1, y) : fmt("Q%d/%d", (m-1)/3+1, y);
+                  return lng ? fmt("week %d, %d (%.*s – %.*s)", w, y, (int)strlen(fdate(p->start)) - 5, fdate(p->start),
+                             (int)strlen(fdate(p->end)) - 5, fdate(p->end)) : fmt("W%d %d", w, y);
+    case U_MONTH: return lng ? fmt("%s %d", MONTHS[m-1], y) : fmt("%.3s %d", MONTHS[m-1], y);
+    case U_QUART: return lng ? fmt("quarter %d, %d", (m-1)/3+1, y) : fmt("Q%d %d", (m-1)/3+1, y);
     case U_YEAR:  return fmt("%d", y);
     default:      return lng ? fmt("%s %s", WD[weekday(p->start)], fdate(p->start)) : fdate(p->start);
     }
@@ -391,7 +392,7 @@ int day_index(const Data *d, int date) {
 double avg(const Data *d, int c, int idx, int n) {
     long s = 0; int k = 0;
     for (int i = idx; i > idx - n && i >= 0; i--) {
-        int v = i ? d->day[i].inc[c] : d->day[0].tot[c];     /* ensimmäinen raportti on kertymä */
+        int v = i ? d->day[i].inc[c] : d->day[0].tot[c];     /* the first report is a running total */
         if (v != NA) { s += v; k++; }
     }
     return k ? (double)s / k : NAN;
@@ -399,7 +400,7 @@ double avg(const Data *d, int c, int idx, int n) {
 long sum_last(const Data *d, int c, int idx, int n) {
     long s = 0; int k = 0;
     for (int i = idx; i > idx - n && i >= 0; i--) {
-        int v = i ? d->day[i].inc[c] : d->day[0].tot[c];     /* ensimmäinen raportti on kertymä */
+        int v = i ? d->day[i].inc[c] : d->day[0].tot[c];     /* the first report is a running total */
         if (v != NA) { s += v; k++; }
     }
     return k ? s : NA;

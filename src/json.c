@@ -23,7 +23,7 @@ static int hex4(const char *s) {
     }
     return v;
 }
-/* Purkaa merkkijonon paikallaan: tulos ei ole koskaan lähdettä pidempi. */
+/* Decodes a string in place: the result is never longer than the source. */
 static char *string(P *p) {
     if (*p->p != '"') return NULL;
     char *r = ++p->p, *o = r, *s = r;

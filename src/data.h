@@ -1,4 +1,4 @@
-/* Datamalli: tappiot, ilmaiskut, rintama, vahvistetut tappiot ja uutiset. */
+/* Data model: losses, air raids, front line, confirmed losses and news. */
 #ifndef DATA_H
 #define DATA_H
 #include "util.h"
@@ -6,15 +6,15 @@
 
 enum { C_PERS, C_TANK, C_APC, C_ART, C_DRONE, C_VEH, C_MRL, C_AA, C_CRUISE,
        C_PLANE, C_HELI, C_SPEC, C_UGV, C_SHIP, C_SUB, NC };
-extern const char *CAT[NC], *CATS[NC];          /* pitkä ja lyhyt nimi */
-#define WAR_START 19047                         /* 24.2.2022 */
+extern const char *CAT[NC], *CATS[NC];          /* long and short name */
+#define WAR_START 19047                         /* 24 Feb 2022 */
 
 typedef struct { int date; int tot[NC], inc[NC]; char *dir; } Day;
 typedef struct { int date; int launched, destroyed; } Raid;
 typedef struct { int date; char *model; int launched, destroyed; } RaidModel;
 typedef struct { int date; long long id; double after, before, unknown, freed, pct; } Area;
 typedef struct { int date; time_t t; char *text; } Event;
-typedef struct { int d[4], total; } OryxRow;    /* tuhottu, vaurioitunut, hylätty, kaapattu */
+typedef struct { int d[4], total; } OryxRow;    /* destroyed, damaged, abandoned, captured */
 typedef struct { char *name; OryxRow ru, ua; bool has_ru, has_ua; } Oryx;
 typedef struct { time_t t; const char *src; char *title, *body, *link; } News;
 enum { P_OCC = 1, P_OLD, P_UNK, P_FREE };
@@ -37,19 +37,19 @@ void  data_free(Data *d);
 typedef enum { U_DAY, U_WEEK, U_MONTH, U_QUART, U_YEAR, NU } Unit;
 extern const char *UNIT[NU];
 typedef struct {
-    int start, end;             /* ensimmäinen ja viimeinen päivä, jolta on raportti */
-    int ndays; bool partial;    /* jakso kesken */
+    int start, end;             /* first and last day that has a report */
+    int ndays; bool partial;    /* period still running */
     int sum[NC], known[NC], tot[NC];
-    int rl, rd, rdays;          /* ilmaiskut: laukaistu, torjuttu, päiviä datassa */
+    int rl, rd, rdays;          /* air raids: launched, intercepted, days in the data */
 } Period;
 int  build_periods(const Data *d, Unit u, Period **out);
 int  period_start(int day, Unit u);
 const char *period_name(const Period *p, Unit u, bool lng);
 
-int    day_index(const Data *d, int date);      /* lähin <= date, -1 jos ei ole */
-double avg(const Data *d, int cat, int idx, int n);   /* n päivän keskiarvo, NAN */
+int    day_index(const Data *d, int date);      /* nearest <= date, -1 if none */
+double avg(const Data *d, int cat, int idx, int n);   /* n-day average, or NAN */
 long   sum_last(const Data *d, int cat, int idx, int n);
 int    rank_of(const Data *d, int cat, int idx);
 const Raid *raid_at(const Data *d, int date);
-int    first_model(const Data *d, int date);    /* indeksi tai nmodel */
+int    first_model(const Data *d, int date);    /* index or nmodel */
 #endif

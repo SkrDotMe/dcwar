@@ -42,8 +42,8 @@ static long age(const char *name) {
     long a = (long)(time(NULL) - st.st_mtime); return a < 0 ? 0 : a;
 }
 
-/* Hakee yhden osoitteen. Komentotulkkia ei käytetä, ja vanha tiedosto
- * korvataan vasta, kun uusi on kokonaan haettu ja näyttää oikealta. */
+/* Fetches one URL. No shell is involved, and the old file is replaced
+ * only once the new one is fully downloaded and looks right. */
 static bool get(const char *url, const char *name, const char *starts) {
     char tmp[4200]; snprintf(tmp, sizeof tmp, "%s.tmp", cache_path(name));
     pid_t pid = fork(); if (pid < 0) return false;
@@ -70,23 +70,23 @@ static bool get(const char *url, const char *name, const char *starts) {
 #define LOSS "https://raw.githubusercontent.com/PetroIvaniuk/2022-Ukraine-Russia-War-Dataset/main/data/"
 #define CSIS "https://docs.google.com/spreadsheets/d/1kb1nL2IgkOXmnSwkAoqnqVq05lXt0U0P1yRIvJk_0j4/gviz/tq?tqx=out:csv&sheet="
 static const struct { const char *name, *url, *starts, *label; int ttl; } SRC[] = {
-    {"personnel.json", LOSS "russia_losses_personnel.json", "[", "henkilöstötappiot", 3600},
-    {"equipment.json", LOSS "russia_losses_equipment.json", "[", "kalustotappiot", 3600},
-    {"latest.json", "https://russianwarship.rip/api/v2/statistics/latest", "{", "viimeisin päiväraportti", 1800},
+    {"personnel.json", LOSS "russia_losses_personnel.json", "[", "personnel losses", 3600},
+    {"equipment.json", LOSS "russia_losses_equipment.json", "[", "equipment losses", 3600},
+    {"latest.json", "https://russianwarship.rip/api/v2/statistics/latest", "{", "latest daily report", 1800},
     {"up.rss",   "https://www.pravda.com.ua/eng/rss/", "<", "Ukrainska Pravda", 900},
     {"ki.rss",   "https://kyivindependent.com/news-archive/rss/", "<", "Kyiv Independent", 900},
     {"ukrinform.rss", "https://www.ukrinform.net/rss/block-lastnews", "<", "Ukrinform", 900},
-    {"yle.rss",  "https://feeds.yle.fi/uutiset/v1/recent.rss?publisherIds=YLE_UUTISET&concepts=18-34953", "<", "Yle", 900},
-    {"history.json", "https://deepstatemap.live/api/history/public", "[", "rintaman tapahtumat", 3600},
-    {"raids.csv",  CSIS "missiles_daily", "\"", "ilmaiskut", 21600},
-    {"models.csv", CSIS "dat_expanded_preprocessed", "\"", "ilmaiskujen asetyypit", 21600},
+    {"yle_news.rss", "https://feeds.yle.fi/uutiset/v1/recent.rss?publisherIds=YLE_NEWS", "<", "Yle News", 900},
+    {"history.json", "https://deepstatemap.live/api/history/public", "[", "front line events", 3600},
+    {"raids.csv",  CSIS "missiles_daily", "\"", "air raids", 21600},
+    {"models.csv", CSIS "dat_expanded_preprocessed", "\"", "air raid weapon types", 21600},
 };
 
 static int deepstate(int fd) {
     int bad = 0;
     JDoc d = j_load(cache_path("history.json"));
     if (!d.root) return 1;
-    /* Kuukauden viimeinen tilanne jokaisesta kuukaudesta; viimeisin on uusin. */
+    /* The last snapshot of every month; the final one is the newest. */
     long long ids[400]; int n = 0; char prev[8] = "";
     for (JNode *e = d.root->child; e; e = e->next) {
         const char *c = j_str(e, "createdAt"); JNode *id = j_get(e, "id");
@@ -102,19 +102,19 @@ static int deepstate(int fd) {
     FILE *f = fopen(cache_path("map.id"), "r");
     if (f) { if (!fgets(old, sizeof old, f)) old[0] = 0; fclose(f); }
     if (strcmp(old, cur) || age("map.json") < 0) {
-        dprintf(fd, "P rintamakartta\n");
+        dprintf(fd, "P front line map\n");
         snprintf(url, sizeof url, "https://deepstatemap.live/api/history/%s/geojson", cur);
         if (get(url, "map.json", "{")) {
             if ((f = fopen(cache_path("map.id"), "w"))) { fputs(cur, f); fclose(f); }
-        } else { bad++; dprintf(fd, "E rintamakartta\n"); }
+        } else { bad++; dprintf(fd, "E front line map\n"); }
     }
     for (int i = n - 1; i >= 0; i--) {
         snprintf(name, sizeof name, "areas_%lld.json", ids[i]);
         if (age(name) >= 0) continue;
-        dprintf(fd, "P rintaman pinta-alat, %d jäljellä\n", i + 1);
+        dprintf(fd, "P occupied areas, %d left\n", i + 1);
         snprintf(url, sizeof url, "https://deepstatemap.live/api/history/%lld/areas", ids[i]);
-        if (!get(url, name, "[")) { dprintf(fd, "E rintaman pinta-alat\n"); return bad + 1; }
-        nanosleep(&(struct timespec){0, 150000000}, NULL);      /* ei kuormiteta palvelinta */
+        if (!get(url, name, "[")) { dprintf(fd, "E occupied areas\n"); return bad + 1; }
+        nanosleep(&(struct timespec){0, 150000000}, NULL);      /* be gentle to the server */
     }
     return bad;
 }
@@ -122,7 +122,7 @@ static int deepstate(int fd) {
 int update_all(bool force, int fd) {
     int bad = 0, lock = open(cache_path("lock"), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
     if (lock >= 0 && flock(lock, LOCK_EX | LOCK_NB)) {
-        dprintf(fd, "P toinen dcwar päivittää, odotetaan\n");
+        dprintf(fd, "P waiting for another dcwar to update\n");
         while (flock(lock, LOCK_EX) && errno == EINTR) {}
         force = false;
     }
@@ -135,15 +135,15 @@ int update_all(bool force, int fd) {
     }
     long a = age("oryx.csv");
     if (force || a < 0 || a > 21600) {
-        /* Tiedosto on nimetty päivän mukaan, eikä tämän päivän versiota aina vielä ole. */
-        dprintf(fd, "P kuvista vahvistetut tappiot\n");
+        /* The file is named by date, and today's version may not exist yet. */
+        dprintf(fd, "P visually confirmed losses\n");
         bool ok = false;
         for (int k = 0; k < 5 && !ok; k++) {
             int y, m, d; char url[200]; day_to_ymd(today() - k, &y, &m, &d);
             snprintf(url, sizeof url, "https://raw.githubusercontent.com/leedrake5/Russia-Ukraine/main/data/byType/%04d-%02d-%02d.csv", y, m, d);
             ok = get(url, "oryx.csv", "\"");
         }
-        if (!ok) { bad++; dprintf(fd, "E kuvista vahvistetut tappiot\n"); }
+        if (!ok) { bad++; dprintf(fd, "E visually confirmed losses\n"); }
     }
     dprintf(fd, "L\n");
     bad += deepstate(fd);
@@ -157,7 +157,7 @@ pid_t update_start(bool force, int *fd) {
     pid_t pid = fork();
     if (pid < 0) { close(p[0]); close(p[1]); return -1; }
     if (!pid) {
-        setpgid(0, 0);                          /* emo voi lopettaa koko ryhmän */
+        setpgid(0, 0);                          /* the parent can stop the whole group */
         int s[] = {SIGINT, SIGTERM, SIGHUP, SIGPIPE, SIGWINCH};
         for (size_t i = 0; i < sizeof s / sizeof *s; i++) signal(s[i], SIG_DFL);
         close(p[0]);
