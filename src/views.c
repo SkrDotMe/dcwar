@@ -228,7 +228,7 @@ static bool key_per(int k) {
     else if (k == K_LEFT) { if (pcol) pcol--; }
     else if (k == K_RIGHT) pcol++;
     else if (k == '+' || k == '-') {
-        Unit nu = (Unit)(k == '+' ? (punit > U_WEEK ? punit - 1 : punit) : (punit < U_YEAR ? punit + 1 : punit));
+        Unit nu = (Unit)(k == '-' ? (punit > U_WEEK ? punit - 1 : punit) : (punit < U_YEAR ? punit + 1 : punit));
         if (nu != punit) {                              /* keep the same point in time selected */
             free(p); punit = nu; n = build_periods(D, punit, &p);
             for (int i = 0; i < n; i++) if (p[i].start <= at) pl.cur = n - 1 - i;
@@ -363,8 +363,8 @@ static bool key_chart(int k) {
     case K_LEFT: mv = -1; break;  case K_RIGHT: mv = 1; break;
     case K_PGUP: mv = -20; break; case K_PGDN: mv = 20; break;
     case K_HOME: mv = -n; break;  case K_END: mv = n; break;
-    case '+': if (cunit > U_DAY) cunit--; break;
-    case '-': if (cunit < U_YEAR) cunit++; break;
+    case '-': if (cunit > U_DAY) cunit--; break;
+    case '+': if (cunit < U_YEAR) cunit++; break;
     case 'c': ccum = !ccum; break;
     case 'm': cavg = !cavg; break;
     case 'y': cyear = !cyear; break;
@@ -428,8 +428,8 @@ static void draw_raids(void) {
 static bool key_raids(int k) {
     if (k == '+' || k == '-') {
         Period *p; int n = raid_periods(&p), at = n ? p[n - 1 - (rl.cur < n ? rl.cur : n - 1)].end : 0; free(p);
-        if (k == '+' && runit > U_DAY) runit--;
-        if (k == '-' && runit < U_YEAR) runit++;
+        if (k == '-' && runit > U_DAY) runit--;
+        if (k == '+' && runit < U_YEAR) runit++;
         n = raid_periods(&p);
         for (int i = 0; i < n; i++) if (p[i].start <= at) rl.cur = n - 1 - i;
         free(p); return true;
@@ -668,7 +668,7 @@ static const char *HELP =
 "Arrows, PgUp/PgDn, Home/End: browse.  Enter: open or switch subview.  Esc: back.\n"
 "g: go to a date, for example 2024-08-06 or 6.8.2024 (day first).  r: fetch fresh data now.\n"
 "/: search news and front line events. Enter opens a match, Esc returns to the results.\n"
-"+ and −: shorter or longer periods (views 3, 4 and 5), zoom on the map.\n"
+"+ and −: longer or shorter periods (views 3, 4 and 5), zoom on the map.\n"
 "Periods: a switches between sum and daily average.  Chart: up/down changes the category, c shows the running total.\n"
 "Chart comparisons: m moving average, y the same period a year earlier, x another category (press again for the next one; it has its own scale).\n"
 "Front line map: PgUp/PgDn go back and forward by a month, Home/End to the first and newest map. d chooses the changes to highlight: in a month, in a year or none. e zooms in on the eastern front, 0 shows the whole country. In the area and event lists m opens the map of that month.\n"
