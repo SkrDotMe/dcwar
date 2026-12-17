@@ -8,16 +8,16 @@
 #include <string.h>
 #include <time.h>
 
-const char *WD[7] = {"ma","ti","ke","to","pe","la","su"};
-const char *MONTHS[12] = {"tammikuu","helmikuu","maaliskuu","huhtikuu","toukokuu",
-    "kesäkuu","heinäkuu","elokuu","syyskuu","lokakuu","marraskuu","joulukuu"};
+const char *WD[7] = {"Mon","Tue","Wed","Thu","Fri","Sat","Sun"};
+const char *MONTHS[12] = {"January","February","March","April","May",
+    "June","July","August","September","October","November","December"};
 
-static void oom(void) { fputs("dcwar: muisti loppui\n", stderr); abort(); }
+static void oom(void) { fputs("dcwar: out of memory\n", stderr); abort(); }
 void *xrealloc(void *p, size_t n) { void *q = realloc(p, n ? n : 1); if (!q) oom(); return q; }
 void *xcalloc(size_t n, size_t sz) { void *q = calloc(n ? n : 1, sz); if (!q) oom(); return q; }
 char *xstrdup(const char *s) { char *q = strdup(s); if (!q) oom(); return q; }
 
-/* --- päivämäärät (Howard Hinnantin algoritmit) --- */
+/* --- dates (Howard Hinnant's algorithms) --- */
 int ymd_to_day(int y, int m, int d) {
     y -= m <= 2;
     int era = (y >= 0 ? y : y - 399) / 400;
@@ -49,7 +49,7 @@ int parse_iso(const char *s) {
 }
 int parse_user_date(const char *s) {
     int y, m, d;
-    if (sscanf(s, "%d.%d.%d", &d, &m, &y) == 3) {
+    if (sscanf(s, "%d.%d.%d", &d, &m, &y) == 3 || sscanf(s, "%d/%d/%d", &d, &m, &y) == 3) {
         if (y < 100) y += 2000;
         return valid_ymd(y, m, d) ? ymd_to_day(y, m, d) : NA;
     }
@@ -66,14 +66,14 @@ void iso_week(int day, int *year, int *week) {
     *week = (th - ymd_to_day(*year, 1, 1)) / 7 + 1;
 }
 
-/* --- muotoilu --- */
+/* --- formatting --- */
 static char *ring(void) { static char b[32][96]; static int i; i = (i + 1) % 32; return b[i]; }
 static const char *group(long v, bool sign) {
     char *o = ring(), t[32];
     if (v == NA) return strcpy(o, "–");
     int n = snprintf(t, sizeof t, "%ld", v < 0 ? -v : v), k = 0;
     if (v < 0) { memcpy(o, "−", 3); k = 3; } else if (sign && v > 0) o[k++] = '+';
-    for (int i = 0; i < n; i++) { if (i && (n - i) % 3 == 0) o[k++] = ' '; o[k++] = t[i]; }
+    for (int i = 0; i < n; i++) { if (i && (n - i) % 3 == 0) o[k++] = ','; o[k++] = t[i]; }
     o[k] = 0;
     return o;
 }
@@ -83,13 +83,12 @@ const char *dec1(double v) {
     if (isnan(v)) return "–";
     if (fabs(v) >= 1000) return num(lround(v));
     char *o = ring(); snprintf(o, 96, "%.1f", v);
-    char *p = strchr(o, '.'); if (p) *p = ',';
     return o;
 }
 const char *fdate(int day) {
     if (day == NA) return "–";
     int y, m, d; day_to_ymd(day, &y, &m, &d);
-    char *o = ring(); snprintf(o, 96, "%d.%d.%d", d, m, y); return o;
+    char *o = ring(); snprintf(o, 96, "%d %.3s %d", d, MONTHS[m-1], y); return o;
 }
 const char *fmt(const char *f, ...) {
     static char b[16][512]; static int i; i = (i + 1) % 16;
@@ -142,7 +141,7 @@ int u_put(uint32_t c, char *o) {
 }
 int u_len(const char *s) { int n = 0; while (u_next(&s)) n++; return n; }
 
-/* --- HTML -> teksti --- */
+/* --- HTML -> text --- */
 static uint32_t entity(const char *s, size_t n, size_t *used) {
     static const struct { const char *n; uint32_t c; } T[] = {
         {"amp",'&'},{"lt",'<'},{"gt",'>'},{"quot",'"'},{"apos",'\''},{"nbsp",' '},

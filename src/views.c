@@ -42,21 +42,21 @@ static void scrollbar(int x, int y, int rows, const List *l, int n) {
     int p = (int)((long)l->top * (rows - s) / (n - rows));
     for (int i = 0; i < rows; i++) t_cell(x, y + i, S_DIM, i >= p && i < p + s ? 0x2588 : 0x2502);
 }
-static int  daysel = INT_MAX;                           /* valittu päivä */
+static int  daysel = INT_MAX;                           /* selected day */
 static bool daydet;
 static int  daycol;
 static int  top_y(void) { return 2; }
-static int  bot_y(void) { return H - 2; }               /* viimeinen sisältörivi */
+static int  bot_y(void) { return H - 2; }               /* last content row */
 static double pct(double a, double b) { return b > 0 ? 100 * a / b : NAN; }
 
 static const char *stamp(time_t t, bool full) {
     struct tm tm; if (!t) return "";
     localtime_r(&t, &tm);
-    return full ? fmt("%s %d.%d.%d klo %d.%02d", WD[(tm.tm_wday + 6) % 7], tm.tm_mday, tm.tm_mon + 1, tm.tm_year + 1900, tm.tm_hour, tm.tm_min)
-                : fmt("%d.%d. %02d.%02d", tm.tm_mday, tm.tm_mon + 1, tm.tm_hour, tm.tm_min);
+    return full ? fmt("%s %d %.3s %d at %02d:%02d", WD[(tm.tm_wday + 6) % 7], tm.tm_mday, MONTHS[tm.tm_mon], tm.tm_year + 1900, tm.tm_hour, tm.tm_min)
+                : fmt("%2d %.3s %02d:%02d", tm.tm_mday, MONTHS[tm.tm_mon], tm.tm_hour, tm.tm_min);
 }
 
-/* ---------------------------------------------------------------- 1 yleiskuva */
+/* ---------------------------------------------------------------- 1 overview */
 static void spark(int x, int y, int w, int cat, int idx) {
     int mx = 1;
     for (int i = 0; i < w; i++) { int j = idx - w + 1 + i; if (j >= 0 && D->day[j].inc[cat] > mx) mx = D->day[j].inc[cat]; }
@@ -68,13 +68,13 @@ static void spark(int x, int y, int w, int cat, int idx) {
 static void draw_over(void) {
     int n = D->nday, y = top_y(), i = n - 1;
     const Day *d = &D->day[i];
-    int x = t_put(1, y, S_BOLD, fmt("Venäjän tappiot %s", fdate(d->date)));
-    t_put(x + 1, y, S_DIM, fmt("· sodan %s. päivä · lähde: Ukrainan yleisesikunta", num(d->date - WAR_START + 1)));
+    int x = t_put(1, y, S_BOLD, fmt("Russian losses %s", fdate(d->date)));
+    t_put(x + 1, y, S_DIM, fmt("· day %s of the war · General Staff of Ukraine", num(d->date - WAR_START + 1)));
     y++;
     int sw = W >= 90 ? (W - 76 < 30 ? W - 76 : 30) : 0;
-    t_putr(26, y, 9, S_DIM, "päivä"); t_putr(35, y, 9, S_DIM, "ka 7 pv"); t_putr(44, y, 9, S_DIM, "ka 30 pv");
-    t_putr(53, y, 9, S_DIM, "muutos"); t_putr(62, y, 12, S_DIM, "yhteensä");
-    if (sw) t_putw(76, y, sw, S_DIM, "viime 30 päivää");
+    t_putr(26, y, 9, S_DIM, "day"); t_putr(35, y, 9, S_DIM, "7d avg"); t_putr(44, y, 9, S_DIM, "30d avg");
+    t_putr(53, y, 9, S_DIM, "change"); t_putr(62, y, 12, S_DIM, "total");
+    if (sw) t_putw(76, y, sw, S_DIM, "last 30 days");
     for (int c = 0; c < NC; c++) {
         y++; if (y > bot_y()) return;
         double a = avg(D, c, i, 30), b = avg(D, c, i - 30, 30);
@@ -84,7 +84,7 @@ static void draw_over(void) {
         t_putr(44, y, 9, S_NORM, dec1(a));
         if (b > 0 && a >= 0) {
             double ch = 100 * (a - b) / b;
-            t_putr(53, y, 9, ch > 5 ? S_RED : ch < -5 ? S_GREEN : S_DIM, fabs(ch) > 999 ? ">999 %" : fmt("%+.0f %%", ch));
+            t_putr(53, y, 9, ch > 5 ? S_RED : ch < -5 ? S_GREEN : S_DIM, fabs(ch) > 999 ? ">999%" : fmt("%+.0f%%", ch));
         } else t_putr(53, y, 9, S_DIM, "–");
         t_putr(62, y, 12, c ? S_NORM : S_BOLD, num(d->tot[c]));
         if (sw) spark(76, y, sw, c, i);
@@ -92,28 +92,28 @@ static void draw_over(void) {
     y += H >= 25 ? 2 : 1;
     if (D->narea && y <= bot_y()) {
         const Area *a = &D->area[D->narea - 1], *b = D->narea > 1 ? a - 1 : NULL;
-        x = t_put(1, y, S_HEAD, "Rintama   ");
-        t_putw(x, y, W - x - 1, S_NORM, fmt("miehitetty %s km² (%s %% Ukrainasta)%s · tilanne %s", num(lround(a->after + a->before)), dec1(a->pct),
-            b ? fmt(", %s km² tässä kuussa", numsign(lround(a->after + a->before - b->after - b->before))) : "", fdate(a->date)));
+        x = t_put(1, y, S_HEAD, "Front line ");
+        t_putw(x, y, W - x - 1, S_NORM, fmt("%s km² occupied (%s%%)%s · %s", num(lround(a->after + a->before)), dec1(a->pct),
+            b ? fmt(", %s km² this month", numsign(lround(a->after + a->before - b->after - b->before))) : "", fdate(a->date)));
         y++;
     }
     if (D->nraid && y <= bot_y()) {
         const Raid *r = &D->raid[D->nraid - 1]; long l = 0, t = 0; int from = r->date - 29;
         for (int k = D->nraid - 1; k >= 0 && D->raid[k].date >= from; k--) { l += D->raid[k].launched; t += D->raid[k].destroyed; }
-        x = t_put(1, y, S_HEAD, "Ilmaiskut ");
-        t_putw(x, y, W - x - 1, S_NORM, fmt("30 päivässä %s laukaistu, torjuttu %s %% · data %s asti", num(l), dec1(pct((double)t, (double)l)), fdate(r->date)));
+        x = t_put(1, y, S_HEAD, "Air raids  ");
+        t_putw(x, y, W - x - 1, S_NORM, fmt("%s launched in 30 days, %s%% intercepted · until %s", num(l), dec1(pct((double)t, (double)l)), fdate(r->date)));
         y++;
     }
     if (y <= bot_y()) {
-        x = t_put(1, y, S_HEAD, "Siviilit  ");
-        t_putw(x, y, W - x - 1, S_NORM, fmt("YK vahvistanut: %s kuollutta, %s haavoittunutta (%s)", num(UN_KILLED), num(UN_INJURED), UN_DATE));
+        x = t_put(1, y, S_HEAD, "Civilians  ");
+        t_putw(x, y, W - x - 1, S_NORM, fmt("UN verified: %s killed, %s injured (%s)", num(UN_KILLED), num(UN_INJURED), UN_DATE));
         y++;
     }
-    /* Uutiset oikealle leveässä ikkunassa, muuten alle. */
+    /* News on the right in a wide window, otherwise below. */
     int nx = 1, ny = y + 1, nw = W - 2;
     if (W >= 150) { nx = 110; ny = top_y(); nw = W - 111; }
     if (ny + 1 <= bot_y() && D->nnews) {
-        t_put(nx, ny++, S_HEAD, "Uusimmat uutiset");
+        t_put(nx, ny++, S_HEAD, "Latest news");
         for (int k = 0; k < D->nnews && ny <= bot_y(); k++, ny++) {
             int q = t_put(nx, ny, S_DIM, stamp(D->news[k].t, false));
             t_putw(q + 1, ny, nx + nw - q - 1, S_NORM, D->news[k].title);
@@ -121,22 +121,22 @@ static void draw_over(void) {
     }
 }
 
-/* ---------------------------------------------------------------- 2 päivät */
-/* Päivän ilmaiskut ja rintaman tapahtumat tekstinä. */
+/* ---------------------------------------------------------------- 2 days */
+/* The day's air raids and front line events as text. */
 static void day_notes(int x, int y, int w, int ymax, const Day *d) {
-    if (d->dir && y <= ymax) t_putw(x, y++, w, S_NORM, fmt("Suurimmat tappiot suunnalla: %s", d->dir));
+    if (d->dir && y <= ymax) t_putw(x, y++, w, S_NORM, fmt("Heaviest losses in the direction of %s", d->dir));
     const Raid *r = raid_at(D, d->date);
     if (y > ymax) return;
     if (r) {
-        t_putw(x, y++, w, S_HEAD, fmt("Ilmaiskut: %s laukaistu, %s torjuttu (%s %%)", num(r->launched), num(r->destroyed), dec1(pct(r->destroyed, r->launched))));
+        t_putw(x, y++, w, S_HEAD, fmt("Air raids: %s launched, %s intercepted (%s%%)", num(r->launched), num(r->destroyed), dec1(pct(r->destroyed, r->launched))));
         for (int i = first_model(D, d->date); i < D->nmodel && D->model[i].date == d->date && y <= ymax; i++)
             t_putw(x + 2, y++, w - 2, S_NORM, fmt("%s: %s / %s", D->model[i].model, num(D->model[i].launched), num(D->model[i].destroyed)));
     } else t_putw(x, y++, w, S_DIM, D->nraid && d->date > D->raid[D->nraid-1].date
-            ? fmt("Ilmaiskut: data ulottuu vasta %s asti", fdate(D->raid[D->nraid-1].date)) : "Ilmaiskut: ei merkintää tältä päivältä");
+            ? fmt("Air raids: data only goes up to %s", fdate(D->raid[D->nraid-1].date)) : "Air raids: no entry for this day");
     bool any = false;
     for (int i = 0; i < D->nevent && y <= ymax; i++) {
         if (D->event[i].date != d->date) continue;
-        if (!any) { t_putw(x, y++, w, S_HEAD, "Rintama (DeepState)"); any = true; }
+        if (!any) { t_putw(x, y++, w, S_HEAD, "Front line (DeepState)"); any = true; }
         Lines l = wrap_text(D->event[i].text, w - 2);
         for (int k = 0; k < l.n && y <= ymax; k++) t_putw(x + 2, y++, w - 2, S_NORM, l.v[k]);
         free_lines(&l);
@@ -144,15 +144,15 @@ static void day_notes(int x, int y, int w, int ymax, const Day *d) {
 }
 static void day_detail(int x, int w, int idx) {
     const Day *d = &D->day[idx]; int y = top_y();
-    t_putw(x, y++, w, S_BOLD, fmt("%s %s · sodan %s. päivä", WD[weekday(d->date)], fdate(d->date), num(d->date - WAR_START + 1)));
-    t_putr(x + 25, y, 9, S_DIM, "päivä"); t_putr(x + 34, y, 11, S_DIM, "yhteensä"); t_putr(x + 45, y, 10, S_DIM, "sija");
+    t_putw(x, y++, w, S_BOLD, fmt("%s %s · day %s of the war", WD[weekday(d->date)], fdate(d->date), num(d->date - WAR_START + 1)));
+    t_putr(x + 25, y, 9, S_DIM, "day"); t_putr(x + 34, y, 11, S_DIM, "total"); t_putr(x + 45, y, 10, S_DIM, "rank");
     for (int c = 0; c < NC; c++) {
         y++; if (y > bot_y()) return;
         int r = d->inc[c] > 0 ? rank_of(D, c, idx) : 0;
         t_putw(x, y, 25, c ? S_NORM : S_BOLD, CAT[c]);
         t_putr(x + 25, y, 9, d->inc[c] > 0 ? S_YEL : d->inc[c] < 0 && d->inc[c] != NA ? S_RED : S_DIM, numsign(d->inc[c]));
         t_putr(x + 34, y, 11, S_NORM, num(d->tot[c]));
-        t_putr(x + 45, y, 10, r && r <= 10 ? S_YEL : S_DIM, r ? fmt("%d.", r) : "");
+        t_putr(x + 45, y, 10, r && r <= 10 ? S_YEL : S_DIM, r ? fmt("#%s", num(r)) : "");
     }
     if (w >= 100) day_notes(x + 60, top_y() + 1, w - 61, bot_y(), d);
     else day_notes(x, y + (H >= 30 ? 2 : 1), w, bot_y(), d);
@@ -165,14 +165,14 @@ static void draw_days(void) {
     if (nc > NC) nc = NC;
     clampi(&daycol, 0, NC - nc);
     L.cur = n - 1 - sel; list_fit(&L, n, rows);
-    t_put(1, y, S_DIM, "päivä");
-    for (int c = 0; c < nc; c++) t_putr(15 + c * 10, y, 10, S_DIM, CATS[daycol + c]);
+    t_put(1, y, S_DIM, "day");
+    for (int c = 0; c < nc; c++) t_putr(16 + c * 10, y, 10, S_DIM, CATS[daycol + c]);
     for (int i = 0; i < rows && L.top + i < n; i++) {
         const Day *d = &D->day[n - 1 - L.top - i]; int yy = y + 1 + i, wd = weekday(d->date);
         t_put(1, yy, wd == 6 ? S_DIM : S_NORM, fmt("%s %s", WD[wd], fdate(d->date)));
         for (int c = 0; c < nc; c++) {
             int v = d->inc[daycol + c];
-            t_putr(15 + c * 10, yy, 10, v == NA || !v ? S_DIM : v < 0 ? S_RED : S_NORM, v > 0 ? num(v) : numsign(v));
+            t_putr(16 + c * 10, yy, 10, v == NA || !v ? S_DIM : v < 0 ? S_RED : S_NORM, v > 0 ? num(v) : numsign(v));
         }
         if (L.top + i == L.cur) t_restyle(0, yy, lw - 1, S_SEL);
     }
@@ -185,7 +185,7 @@ static bool key_days(int k) {
     if (k == K_ENTER) { daydet = !daydet; return true; }
     if (k == K_ESC && daydet) { daydet = false; return true; }
     if (!det && (k == K_LEFT || k == K_RIGHT)) { daycol += k == K_LEFT ? -1 : 1; clampi(&daycol, 0, NC - 1); return true; }
-    if (det && k == K_LEFT) k = K_DOWN;                 /* vasen = vanhempi päivä */
+    if (det && k == K_LEFT) k = K_DOWN;                 /* left = older day */
     else if (det && k == K_RIGHT) k = K_UP;
     List l = { n - 1 - sel, 0 };
     if (!list_key(&l, k, n)) return false;
@@ -193,17 +193,17 @@ static bool key_days(int k) {
     return true;
 }
 
-/* ---------------------------------------------------------------- 3 jaksot */
+/* ---------------------------------------------------------------- 3 periods */
 static Unit punit = U_MONTH; static bool pavg; static List pl; static int pcol;
 static void draw_per(void) {
     Period *p; int n = build_periods(D, punit, &p), y = top_y(), x = 1;
     for (int u = U_WEEK; u < NU; u++) x = t_put(x, y, u == (int)punit ? S_SEL : S_DIM, fmt(" %s ", UNIT[u])) + 1;
-    t_put(x + 1, y, S_DIM, pavg ? "keskiarvo päivässä" : "summa");
+    t_put(x + 1, y, S_DIM, pavg ? "daily average" : "sum");
     y++;
     int nc = (W - 19) / 10, rows = bot_y() - y; if (nc > NC + 2) nc = NC + 2;
     clampi(&pcol, 0, NC + 2 - nc);
-    t_put(1, y, S_DIM, "jakso");
-    for (int c = 0; c < nc; c++) { int k = pcol + c; t_putr(16 + c * 10, y, 10, S_DIM, k < NC ? CATS[k] : k == NC ? "Ilmaisk." : "torj. %"); }
+    t_put(1, y, S_DIM, "period");
+    for (int c = 0; c < nc; c++) { int k = pcol + c; t_putr(16 + c * 10, y, 10, S_DIM, k < NC ? CATS[k] : k == NC ? "Air raids" : "interc. %"); }
     list_fit(&pl, n, rows);
     for (int i = 0; i < rows && pl.top + i < n; i++) {
         const Period *q = &p[n - 1 - pl.top - i]; int yy = y + 1 + i;
@@ -228,7 +228,7 @@ static bool key_per(int k) {
     else if (k == K_RIGHT) pcol++;
     else if (k == '+' || k == '-') {
         Unit nu = (Unit)(k == '+' ? (punit > U_WEEK ? punit - 1 : punit) : (punit < U_YEAR ? punit + 1 : punit));
-        if (nu != punit) {                              /* sama ajankohta pysyy valittuna */
+        if (nu != punit) {                              /* keep the same point in time selected */
             free(p); punit = nu; n = build_periods(D, punit, &p);
             for (int i = 0; i < n; i++) if (p[i].start <= at) pl.cur = n - 1 - i;
         }
@@ -237,13 +237,13 @@ static bool key_per(int k) {
     return r;
 }
 
-/* ---------------------------------------------------------------- 4 kaavio */
+/* ---------------------------------------------------------------- 4 chart */
 static Unit cunit = U_WEEK; static int cser, cdate = INT_MAX, cfirst; static bool ccum;
 static long nice_max(long v) {
     long b = 1; if (v < 4) return 4;
     for (;; b *= 10) { if (v <= b) return b; if (v <= 2 * b) return 2 * b; if (v <= 4 * b) return 4 * b; if (v <= 6 * b) return 6 * b; if (v <= 8 * b) return 8 * b; }
 }
-static const char *ser_name(int s) { return s < NC ? CAT[s] : s == NC ? "Ilmaiskut: laukaistut" : "Ilmaiskut: torjutut"; }
+static const char *ser_name(int s) { return s < NC ? CAT[s] : s == NC ? "Air raids: launched" : "Air raids: intercepted"; }
 static void draw_chart(void) {
     Period *p; int n = build_periods(D, cunit, &p), y0 = top_y(); if (!n) { free(p); return; }
     long *v = xcalloc((size_t)n, sizeof *v), run = 0;
@@ -261,16 +261,16 @@ static void draw_chart(void) {
     clampi(&cfirst, 0, n - vis);
 
     int x = t_put(1, y0, S_BOLD, ser_name(cser));
-    x = t_put(x + 2, y0, S_DIM, ccum ? "kertymä" : "jakson summa") + 2;
+    x = t_put(x + 2, y0, S_DIM, ccum ? "running total" : "sum per period") + 2;
     for (int u = U_DAY; u < NU; u++) x = t_put(x, y0, u == (int)cunit ? S_SEL : S_DIM, fmt(" %s ", UNIT[u]));
-    x = t_put(1, y0 + 1, S_YEL, fmt("%s%s: ", period_name(&p[sel], cunit, true), p[sel].partial ? " (kesken)" : ""));
+    x = t_put(1, y0 + 1, S_YEL, fmt("%s%s: ", period_name(&p[sel], cunit, true), p[sel].partial ? " (in progress)" : ""));
     x = t_put(x, y0 + 1, S_BOLD, num(v[sel]));
     if (!ccum && cunit != U_DAY && v[sel] != NA) {
         int k = cser < NC ? p[sel].known[cser] : p[sel].ndays;
-        x = t_put(x, y0 + 1, S_DIM, fmt(" · %s päivässä", dec1((double)v[sel] / k)));
+        x = t_put(x, y0 + 1, S_DIM, fmt(" · %s per day", dec1((double)v[sel] / k)));
     }
     if (!ccum && sel && v[sel] != NA && v[sel-1] != NA && v[sel-1] > 0 && !p[sel].partial)
-        t_put(x, y0 + 1, S_DIM, fmt(" · edelliseen %+.0f %%", 100.0 * (double)(v[sel] - v[sel-1]) / (double)v[sel-1]));
+        t_put(x, y0 + 1, S_DIM, fmt(" · %+.0f%% on previous", 100.0 * (double)(v[sel] - v[sel-1]) / (double)v[sel-1]));
 
     long mx = 0; for (int i = cfirst; i < cfirst + vis; i++) if (v[i] != NA && v[i] > mx) mx = v[i];
     mx = nice_max(mx);
@@ -308,7 +308,7 @@ static bool key_chart(int k) {
     case K_HOME: mv = -n; break;  case K_END: mv = n; break;
     case '+': if (cunit > U_DAY) cunit--; break;
     case '-': if (cunit < U_YEAR) cunit++; break;
-    case 'k': ccum = !ccum; break;
+    case 'c': ccum = !ccum; break;
     case K_ENTER: if (n) { daysel = p[sel].end; view = V_DAYS; daydet = false; } break;
     default: r = false;
     }
@@ -317,7 +317,7 @@ static bool key_chart(int k) {
     return r;
 }
 
-/* ---------------------------------------------------------------- 5 ilmaiskut */
+/* ---------------------------------------------------------------- 5 air raids */
 static Unit runit = U_DAY; static List rl;
 typedef struct { const char *m; int l, d; } Agg;
 static int cmp_agg(const void *a, const void *b) { return ((const Agg *)b)->l - ((const Agg *)a)->l; }
@@ -329,11 +329,11 @@ static int raid_periods(Period **out) {
 static void draw_raids(void) {
     Period *p; int n = raid_periods(&p), y = top_y(), x = 1;
     for (int u = U_DAY; u < NU; u++) x = t_put(x, y, u == (int)runit ? S_SEL : S_DIM, fmt(" %s ", UNIT[u])) + 1;
-    if (!n) { t_put(1, y + 2, S_DIM, "Ilmaiskudataa ei ole vielä haettu."); free(p); return; }
-    if (W >= 90) t_put(x + 1, y, S_DIM, fmt("CSIS, data %s asti", fdate(D->raid[D->nraid-1].date)));
+    if (!n) { t_put(1, y + 2, S_DIM, "Air raid data has not been fetched yet."); free(p); return; }
+    if (W >= 90) t_put(x + 1, y, S_DIM, fmt("CSIS, data until %s", fdate(D->raid[D->nraid-1].date)));
     y++;
     int rows = bot_y() - y, lw = 40; list_fit(&rl, n, rows);
-    t_put(1, y, S_DIM, "jakso"); t_putr(12, y, 10, S_DIM, "laukaistu"); t_putr(22, y, 9, S_DIM, "torjuttu"); t_putr(31, y, 7, S_DIM, "%");
+    t_put(1, y, S_DIM, "period"); t_putr(12, y, 10, S_DIM, "launched"); t_putr(22, y, 9, S_DIM, "interc."); t_putr(31, y, 7, S_DIM, "%");
     for (int i = 0; i < rows && rl.top + i < n; i++) {
         const Period *q = &p[n - 1 - rl.top - i]; int yy = y + 1 + i;
         t_put(1, yy, S_NORM, period_name(q, runit, false));
@@ -353,10 +353,10 @@ static void draw_raids(void) {
     int w = W - x - 1; if (w > 70) w = 70;
     int nw = w - 20; y = top_y() + 1;
     t_putw(x, y++, w, S_BOLD, period_name(q, runit, true));
-    t_putw(x, y, nw, S_DIM, "asetyyppi"); t_putr(x + nw, y, 8, S_DIM, "lauk."); t_putr(x + nw + 8, y, 6, S_DIM, "torj."); t_putr(x + nw + 14, y, 6, S_DIM, "%");
+    t_putw(x, y, nw, S_DIM, "weapon type"); t_putr(x + nw, y, 8, S_DIM, "lnch."); t_putr(x + nw + 8, y, 6, S_DIM, "int."); t_putr(x + nw + 14, y, 6, S_DIM, "%");
     for (int i = 0; i < na; i++) {
         if (++y > bot_y()) break;
-        if (y == bot_y() && i < na - 1) { t_putw(x, y, w, S_DIM, fmt("… ja %d muuta", na - i)); break; }
+        if (y == bot_y() && i < na - 1) { t_putw(x, y, w, S_DIM, fmt("… and %d more", na - i)); break; }
         t_putw(x, y, nw, S_NORM, a[i].m); t_putr(x + nw, y, 8, S_NORM, num(a[i].l));
         t_putr(x + nw + 8, y, 6, S_NORM, a[i].d > 9999 ? fmt("%d", a[i].d) : num(a[i].d)); t_putr(x + nw + 14, y, 6, S_DIM, dec1(pct(a[i].d, a[i].l)));
     }
@@ -378,21 +378,21 @@ static bool key_raids(int k) {
     return r;
 }
 
-/* ---------------------------------------------------------------- 6 rintama */
+/* ---------------------------------------------------------------- 6 front line */
 static int frsub; static List fa, fe;
 static double mz = 1, mlon = 31.2, mlat = 48.35;
-/* Ukrainan karkea ääriviiva (world.geo.json, vapaa käyttö). */
+/* Rough outline of Ukraine (world.geo.json, free to use). */
 static const double UA[][2] = {{31.79,52.10},{32.16,52.06},{32.41,52.29},{32.72,52.24},{33.75,52.34},{34.39,51.77},{34.14,51.57},{34.22,51.26},{35.02,51.21},{35.38,50.77},{35.36,50.58},{36.63,50.23},{37.39,50.38},{38.01,49.92},{38.59,49.93},{40.07,49.60},{40.08,49.31},{39.67,48.78},{39.90,48.23},{39.74,47.90},{38.77,47.83},{38.26,47.55},{38.22,47.10},{37.43,47.02},{36.76,46.70},{35.82,46.65},{34.96,46.27},{35.02,45.65},{35.51,45.41},{36.53,45.47},{36.33,45.11},{35.24,44.94},{33.88,44.36},{33.33,44.56},{33.55,45.03},{32.45,45.33},{32.63,45.52},{33.59,45.85},{33.30,46.08},{31.74,46.33},{31.68,46.71},{30.75,46.58},{30.38,46.03},{29.60,45.29},{29.15,45.46},{28.68,45.30},{28.23,45.49},{28.49,45.60},{28.66,45.94},{28.93,46.26},{28.86,46.44},{29.07,46.52},{29.17,46.38},{29.76,46.35},{30.02,46.42},{29.84,46.53},{29.91,46.67},{29.56,46.93},{29.42,47.35},{29.05,47.51},{29.12,47.85},{28.67,48.12},{28.26,48.16},{27.52,48.47},{26.86,48.37},{26.62,48.22},{26.20,48.22},{25.95,47.99},{25.21,47.89},{24.87,47.74},{24.40,47.98},{23.76,47.99},{23.14,48.10},{22.71,47.88},{22.64,48.15},{22.09,48.42},{22.28,48.83},{22.56,49.09},{22.78,49.03},{22.52,49.48},{23.43,50.31},{23.92,50.42},{24.03,50.71},{23.53,51.58},{24.01,51.62},{24.55,51.89},{25.33,51.91},{26.34,51.83},{27.45,51.59},{28.24,51.57},{28.62,51.43},{28.99,51.60},{29.25,51.37},{30.16,51.42},{30.56,51.32},{30.62,51.82},{30.93,52.04},{31.79,52.10}};
 static const struct { const char *n; double la, lo; } CITY[] = {
-    {"Kiova",50.45,30.52},{"Harkova",49.99,36.23},{"Odesa",46.48,30.73},{"Dnipro",48.47,35.04},{"Lviv",49.84,24.03},
-    {"Donetsk",48.00,37.80},{"Zaporižžja",47.84,35.14},{"Herson",46.64,32.62},{"Luhansk",48.57,39.31},{"Mariupol",47.10,37.54},
-    {"Sumy",50.91,34.80},{"Sevastopol",44.60,33.52},{"Kramatorsk",48.74,37.58},{"Pokrovsk",48.28,37.18},{"Tšernihiv",51.49,31.29},
-    {"Mykolajiv",46.97,32.00},{"Melitopol",46.85,35.37},{"Kupjansk",49.71,37.61},{"Bahmut",48.59,38.00},{"Kostjantynivka",48.53,37.71},
-    {"Huljaipole",47.66,36.26},{"Vovtšansk",50.29,36.94},{"Izjum",49.21,37.25},{"Lyman",48.99,37.80},{"Siversk",48.87,38.10},
-    {"Toretsk",48.40,37.85},{"Simferopol",44.95,34.10},{"Poltava",49.59,34.55},{"Vinnytsja",49.23,28.47},{"Krementšuk",49.07,33.42},
-    {"Dobropillja",48.47,37.08},{"Orihiv",47.57,35.79},{"Enerhodar",47.50,34.66},{"Berdjansk",46.76,36.80},{"Kertš",45.36,36.47}};
+    {"Kyiv",50.45,30.52},{"Kharkiv",49.99,36.23},{"Odesa",46.48,30.73},{"Dnipro",48.47,35.04},{"Lviv",49.84,24.03},
+    {"Donetsk",48.00,37.80},{"Zaporizhzhia",47.84,35.14},{"Kherson",46.64,32.62},{"Luhansk",48.57,39.31},{"Mariupol",47.10,37.54},
+    {"Sumy",50.91,34.80},{"Sevastopol",44.60,33.52},{"Kramatorsk",48.74,37.58},{"Pokrovsk",48.28,37.18},{"Chernihiv",51.49,31.29},
+    {"Mykolaiv",46.97,32.00},{"Melitopol",46.85,35.37},{"Kupiansk",49.71,37.61},{"Bakhmut",48.59,38.00},{"Kostiantynivka",48.53,37.71},
+    {"Huliaipole",47.66,36.26},{"Vovchansk",50.29,36.94},{"Izium",49.21,37.25},{"Lyman",48.99,37.80},{"Siversk",48.87,38.10},
+    {"Toretsk",48.40,37.85},{"Simferopol",44.95,34.10},{"Poltava",49.59,34.55},{"Vinnytsia",49.23,28.47},{"Kremenchuk",49.07,33.42},
+    {"Dobropillia",48.47,37.08},{"Orikhiv",47.57,35.79},{"Enerhodar",47.50,34.66},{"Berdiansk",46.76,36.80},{"Kerch",45.36,36.47}};
 static int cmpd(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return (x > y) - (x < y); }
-static double map_scale(int w, int h) {                 /* kuvapistettä / leveysaste */
+static double map_scale(int w, int h) {                 /* pixels per degree of latitude */
     double a = w / 12.4, b = h / 8.5; return (a < b ? a : b) * mz;
 }
 static void fill_poly(uint8_t *px, int w, int h, double sc, double kx, const double (*const *ring)[2], const int *len, int nr, int cls) {
@@ -445,21 +445,21 @@ static void draw_map(void) {
     }
     free(used); free(px);
     int x = 1, y = top_y();
-    const char *nm[4] = {"miehitetty 2022–", "ennen 2022", "epäselvä", "vapautettu"};
+    const char *nm[4] = {"occupied 2022–", "before 2022", "unclear", "liberated"};
     for (int i = 0; i < 4; i++) { t_cell(x, y, mono ? S_NORM : ST(COL[i+1], DEF, 0), mono ? SYM[i+1] : 0x2588); x = t_put(x + 2, y, S_NORM, nm[i]) + 2; }
     if (D->nevent) t_put(x, y, S_DIM, fmt("%s", fdate(D->event[D->nevent-1].date)));
-    if (!D->npoly) t_put(2, y0 + 1, S_YEL, " Rintamakarttaa ei ole vielä haettu. ");
+    if (!D->npoly) t_put(2, y0 + 1, S_YEL, " The front line map has not been fetched yet.");
 }
 static void draw_areas(void) {
     int n = D->narea, y = top_y(), rows = bot_y() - y; list_fit(&fa, n, rows);
-    if (!n) { t_put(1, y, S_DIM, "Pinta-alatietoja ei ole vielä haettu."); return; }
-    t_put(1, y, S_DIM, "kuukausi"); t_putr(12, y, 13, S_DIM, "miehitetty"); t_putr(25, y, 9, S_DIM, "% maasta"); t_putr(34, y, 11, S_DIM, "muutos km²");
-    t_putr(45, y, 10, S_DIM, "km²/pv"); t_putr(55, y, 11, S_DIM, "epäselvä");
+    if (!n) { t_put(1, y, S_DIM, "Area data has not been fetched yet."); return; }
+    t_put(1, y, S_DIM, "month"); t_putr(12, y, 13, S_DIM, "occupied km²"); t_putr(25, y, 9, S_DIM, "% of UA"); t_putr(34, y, 11, S_DIM, "change km²");
+    t_putr(45, y, 10, S_DIM, "km²/day"); t_putr(55, y, 11, S_DIM, "unclear");
     double mx = 1; for (int i = 1; i < n; i++) {
         double c = fabs(D->area[i].after + D->area[i].before - D->area[i-1].after - D->area[i-1].before); if (c > mx && D->area[i].date > ymd_to_day(2023,1,1)) mx = c; }
     for (int r = 0; r < rows && fa.top + r < n; r++) {
         int i = n - 1 - fa.top - r, yy = y + 1 + r, Y, M, Dd; const Area *a = &D->area[i]; day_to_ymd(a->date, &Y, &M, &Dd);
-        t_put(1, yy, S_NORM, fmt("%d/%d%s", M, Y, i == n - 1 ? " *" : ""));
+        t_put(1, yy, S_NORM, fmt("%.3s %d%s", MONTHS[M-1], Y, i == n - 1 ? " *" : ""));
         t_putr(12, yy, 13, S_NORM, num(lround(a->after + a->before))); t_putr(25, yy, 9, S_NORM, dec1(a->pct));
         if (i) {
             const Area *b = a - 1; double c = a->after + a->before - b->after - b->before; int dd = a->date - b->date;
@@ -476,7 +476,7 @@ static void draw_areas(void) {
 }
 static void draw_events(void) {
     int n = D->nevent, y = top_y(), fh = H >= 30 ? 6 : 4, rows = bot_y() - y - fh; list_fit(&fe, n, rows);
-    if (!n) { t_put(1, y, S_DIM, "Tapahtumia ei ole vielä haettu."); return; }
+    if (!n) { t_put(1, y, S_DIM, "Events have not been fetched yet."); return; }
     for (int i = 0; i < rows && fe.top + i < n; i++) {
         const Event *e = &D->event[n - 1 - fe.top - i];
         t_put(1, y + i, S_DIM, fdate(e->date)); t_putw(13, y + i, W - 15, S_NORM, e->text);
@@ -500,7 +500,7 @@ static bool key_front(int k) {
     case '+': case '=': if (mz < 60) mz *= 1.5; break;
     case '-': if (mz > 1.01) mz /= 1.5; break;
     case '0': case K_HOME: mz = 1; mlon = 31.2; mlat = 48.35; break;
-    case 'i': mz = 3; mlon = 37.2; mlat = 48.5; break;
+    case 'e': mz = 3; mlon = 37.2; mlat = 48.5; break;
     default: return false;
     }
     if (mlon < 22) mlon = 22;
@@ -510,22 +510,22 @@ static bool key_front(int k) {
     return true;
 }
 
-/* ---------------------------------------------------------------- 7 vahvistetut */
+/* ---------------------------------------------------------------- 7 confirmed */
 static List ol;
 static void draw_oryx(void) {
-    int n = D->noryx, y = top_y(); if (!n) { t_put(1, y, S_DIM, "Vahvistettuja tappioita ei ole vielä haettu."); return; }
+    int n = D->noryx, y = top_y(); if (!n) { t_put(1, y, S_DIM, "Confirmed losses have not been fetched yet."); return; }
     bool wide = W >= 112; int foot = 3, rows = bot_y() - y - 1 - foot; list_fit(&ol, n, rows);
-    static const char *h[5] = {"yht.","tuhottu","vaur.","hylätty","kaapattu"};
-    t_put(1, y, S_BOLD, "Kuvista vahvistetut (Oryx)"); t_put(wide ? 34 : 33, y, S_RED, "Venäjä"); t_put(wide ? 80 : 69, y, S_BLUE, wide ? "Ukraina" : "Ukr.");
+    static const char *h[5] = {"total","destr.","damag.","aband.","capt."};
+    t_put(1, y, S_BOLD, "Visually confirmed (Oryx)"); t_put(wide ? 34 : 33, y, S_RED, "Russia"); t_put(wide ? 80 : 69, y, S_BLUE, "Ukraine");
     if (wide) t_putr(W - 20, y, 18, S_DIM, fdate(D->oryx_date));
     y++;
-    t_put(1, y, S_DIM, fmt("tilanne %s", fdate(D->oryx_date)));
+    t_put(1, y, S_DIM, fmt("as of %s", fdate(D->oryx_date)));
     int cw = wide ? 9 : 8, x1 = wide ? 32 : 27;
-    for (int i = 0; i < 5; i++) { t_putr(x1 + i * cw, y, cw, S_DIM, wide || i < 4 ? h[i] : "kaap."); if (wide) t_putr(78 + i * 8, y, 8, S_DIM, i < 4 ? h[i] : "kaap."); }
-    if (!wide) { t_putr(67, y, 6, S_DIM, "yht."); }
-    t_putr(wide ? 118 : 73, y, 6, S_DIM, W >= 125 || !wide ? "suhde" : "");
+    for (int i = 0; i < 5; i++) { t_putr(x1 + i * cw, y, cw, S_DIM, h[i]); if (wide) t_putr(78 + i * 8, y, 8, S_DIM, h[i]); }
+    if (!wide) { t_putr(67, y, 6, S_DIM, "total"); }
+    t_putr(wide ? 118 : 73, y, 6, S_DIM, W >= 125 || !wide ? "ratio" : "");
     for (int i = 0; i < rows && ol.top + i < n; i++) {
-        const Oryx *o = &D->oryx[ol.top + i]; int yy = y + 1 + i; uint32_t st = !strcmp(o->name, "Kaikki yhteensä") ? S_BOLD : S_NORM;
+        const Oryx *o = &D->oryx[ol.top + i]; int yy = y + 1 + i; uint32_t st = !strcmp(o->name, "All types") ? S_BOLD : S_NORM;
         t_putw(1, yy, x1 - 1, st, o->name);
         for (int k = 0; k < 5; k++) {
             t_putr(x1 + k * cw, yy, cw, st, o->has_ru ? num(k ? o->ru.d[k-1] : o->ru.total) : "–");
@@ -535,15 +535,15 @@ static void draw_oryx(void) {
         if ((!wide || W >= 125) && o->has_ru && o->has_ua && o->ua.total > 0 && o->ru.total != NA) t_putr(wide ? 118 : 73, yy, 6, S_DIM, dec1((double)o->ru.total / o->ua.total));
     }
     scrollbar(W - 1, y + 1, rows, &ol, n);
-    /* Vertailu Ukrainan ilmoittamiin lukuihin niissä luokissa, jotka vastaavat toisiaan. */
+    /* Compare with Ukraine's claims in the categories that match each other. */
     static const int C[3] = {C_TANK, C_PLANE, C_HELI}; int x = 1; y = bot_y() - 1;
-    t_put(1, y++, S_HEAD, "Vahvistettujen osuus Ukrainan yleisesikunnan ilmoittamista Venäjän tappioista:");
+    t_put(1, y++, S_HEAD, "Confirmed share of the Russian losses claimed by the General Staff of Ukraine:");
     for (int i = 0; i < 3; i++) for (int k = 0; k < n; k++)
         if (!strcmp(D->oryx[k].name, CAT[C[i]]) && D->oryx[k].has_ru && D->nday)
-            x = t_put(x, y, S_NORM, fmt("%s %s %%", CAT[C[i]], dec1(pct(D->oryx[k].ru.total, D->day[D->nday-1].tot[C[i]])))) + 3;
+            x = t_put(x, y, S_NORM, fmt("%s %s%%", CAT[C[i]], dec1(pct(D->oryx[k].ru.total, D->day[D->nday-1].tot[C[i]])))) + 3;
 }
 
-/* ---------------------------------------------------------------- 8 ennätykset */
+/* ---------------------------------------------------------------- 8 records */
 static int rcat;
 static int cmp_inc(const void *a, const void *b) {
     const Day *x = &D->day[*(const int *)a], *y = &D->day[*(const int *)b];
@@ -557,24 +557,24 @@ static void draw_rec(void) {
     for (int i = 0; i < D->nday; i++) if (D->day[i].inc[rcat] != NA && D->day[i].inc[rcat] > 0) ix[n++] = i;
     if (n) qsort(ix, (size_t)n, sizeof *ix, cmp_inc);
     int x = t_put(1, y, S_SEL, fmt(" ← %s → ", CAT[rcat]));
-    t_put(x + 2, y, S_DIM, fmt("yhteensä %s", num(D->day[last].tot[rcat])));
+    t_put(x + 2, y, S_DIM, fmt("total %s", num(D->day[last].tot[rcat])));
     y += 2;
-    t_put(1, y, S_HEAD, "Suurimmat päivät");
+    t_put(1, y, S_HEAD, "Highest days");
     for (int i = 0; i < n && y + 1 + i <= bot_y(); i++) {
         t_putr(1, y + 1 + i, 4, S_DIM, fmt("%d.", i + 1)); t_put(6, y + 1 + i, S_NORM, period_name(&(Period){.start = D->day[ix[i]].date}, U_DAY, true));
-        t_putr(20, y + 1 + i, 10, i ? S_NORM : S_YEL, num(D->day[ix[i]].inc[rcat]));
+        t_putr(22, y + 1 + i, 9, i ? S_NORM : S_YEL, num(D->day[ix[i]].inc[rcat]));
     }
     free(ix);
     int cx = 36, yy = y; Period *p; int m = build_periods(D, U_YEAR, &p);
-    t_put(cx, yy, S_HEAD, "Vuosittain"); t_putr(cx + 12, yy, 13, S_DIM, "summa"); t_putr(cx + 25, yy, 12, S_DIM, "päivässä"); yy++;
+    t_put(cx, yy, S_HEAD, "By year"); t_putr(cx + 12, yy, 13, S_DIM, "sum"); t_putr(cx + 25, yy, 12, S_DIM, "per day"); yy++;
     for (int i = m - 1; i >= 0 && yy <= bot_y(); i--, yy++) {
         t_put(cx, yy, S_NORM, fmt("%s%s", period_name(&p[i], U_YEAR, false), p[i].partial ? " *" : ""));
         t_putr(cx + 12, yy, 13, S_NORM, p[i].known[rcat] ? num(p[i].sum[rcat]) : "–");
         t_putr(cx + 25, yy, 12, S_NORM, p[i].known[rcat] ? dec1((double)p[i].sum[rcat] / p[i].known[rcat]) : "–");
     }
     free(p); yy++;
-    static const int N[5] = {7, 30, 90, 365, 100000}; static const char *NN[5] = {"7 päivää","30 päivää","90 päivää","365 päivää","koko sota"};
-    if (yy + 1 <= bot_y()) t_put(cx, yy++, S_HEAD, "Viimeksi kuluneet");
+    static const int N[5] = {7, 30, 90, 365, 100000}; static const char *NN[5] = {"7 days","30 days","90 days","365 days","whole war"};
+    if (yy + 1 <= bot_y()) t_put(cx, yy++, S_HEAD, "Most recent");
     for (int i = 0; i < 5 && yy <= bot_y(); i++, yy++) {
         t_put(cx, yy, S_NORM, NN[i]); long s = sum_last(D, rcat, last, N[i]);
         t_putr(cx + 12, yy, 13, S_NORM, num(s)); t_putr(cx + 25, yy, 12, S_NORM, dec1(avg(D, rcat, last, N[i])));
@@ -582,7 +582,7 @@ static void draw_rec(void) {
     int cx2 = W >= 112 ? 80 : cx; if (W >= 112) yy = y; else yy++;
     if (yy + 1 <= bot_y()) {
         m = build_periods(D, U_MONTH, &p); if (m) qsort(p, (size_t)m, sizeof *p, cmp_psum);
-        t_put(cx2, yy++, S_HEAD, "Suurimmat kuukaudet");
+        t_put(cx2, yy++, S_HEAD, "Highest months");
         for (int i = 0; i < m && i < (W >= 112 ? 12 : 10) && yy <= bot_y() && p[i].known[rcat]; i++, yy++) {
             t_put(cx2, yy, S_NORM, period_name(&p[i], U_MONTH, true)); t_putr(cx2 + 15, yy, 12, S_NORM, num(p[i].sum[rcat]));
         }
@@ -590,11 +590,11 @@ static void draw_rec(void) {
     }
 }
 
-/* ---------------------------------------------------------------- 9 uutiset */
+/* ---------------------------------------------------------------- 9 news */
 static List nl; static bool reading; static int rtop;
 static void draw_news(void) {
     int n = D->nnews, y = top_y(), rows = bot_y() - y + 1;
-    if (!n) { t_put(1, y, S_DIM, "Uutisia ei ole vielä haettu."); return; }
+    if (!n) { t_put(1, y, S_DIM, "News has not been fetched yet."); return; }
     list_fit(&nl, n, rows);
     if (reading) {
         const News *a = &D->news[nl.cur]; int w = W - 4 > 96 ? 96 : W - 4, k = 0;
@@ -634,70 +634,70 @@ static bool key_news(int k) {
     return list_key(&nl, k, D->nnews);
 }
 
-/* ---------------------------------------------------------------- ? ohje */
+/* ---------------------------------------------------------------- ? help */
 static int htop;
 static const char *HELP =
-"NÄPPÄIMET\n"
-"1–9 tai Sarkain: vaihda näkymää.  ?: tämä ohje.  q: lopeta.\n"
-"Nuolet, PgUp/PgDn, Home/End: selaa.  Enter: avaa tai vaihda alinäkymää.  Esc: takaisin.\n"
-"g: siirry päivään, esimerkiksi 6.8.2024.  r: hae tuoreet tiedot heti.\n"
-"+ ja −: tarkempi tai pidempi jakso (näkymät 3, 4 ja 5), kartassa zoomaus.\n"
-"Jaksot: a vaihtaa summan ja päiväkeskiarvon välillä.  Kaavio: ylös/alas vaihtaa luokkaa, k näyttää kertymän.\n"
-"Rintama: i kohdistaa itärintamaan, 0 näyttää koko maan.\n"
+"KEYS\n"
+"1–9 or Tab: change view.  ?: this help.  q: quit.\n"
+"Arrows, PgUp/PgDn, Home/End: browse.  Enter: open or switch subview.  Esc: back.\n"
+"g: go to a date, for example 2024-08-06 or 6.8.2024 (day first).  r: fetch fresh data now.\n"
+"+ and −: shorter or longer periods (views 3, 4 and 5), zoom on the map.\n"
+"Periods: a switches between sum and daily average.  Chart: up/down changes the category, c shows the running total.\n"
+"Front: e zooms in on the eastern front, 0 shows the whole country.\n"
 "\n"
-"MITEN LUKUJA LUETAAN\n"
-"Tappiot ovat Ukrainan yleisesikunnan ilmoittamia. Ne ovat sodan osapuolen arvioita, joita ei ole riippumattomasti vahvistettu. Henkilöstötappiot sisältävät kaatuneet ja haavoittuneet, joten luku ei ole kuolleiden määrä.\n"
-"Päivän raportti julkaistaan aamulla ja kattaa edellisen vuorokauden.\n"
-"Miinusmerkkinen päivä on lähteen tekemä korjaus aiempiin lukuihin. Viiva tarkoittaa, että tietoa ei ole. Tähti (*) tarkoittaa keskeneräistä jaksoa.\n"
-"Yleiskuvan \"muutos\" vertaa viimeisten 30 päivän keskiarvoa sitä edeltäneisiin 30 päivään. \"Sija\" kertoo, kuinka suuri päivä oli koko sodassa.\n"
-"Vahvistetut tappiot (Oryx) on laskettu valokuvista ja videoista. Ne ovat vähimmäismäärä: todelliset tappiot ovat suuremmat molemmilla puolilla.\n"
-"Ilmaiskujen luvut perustuvat Ukrainan ilmavoimien ilmoituksiin, ja tietokanta päivittyy viiveellä. Päivän puuttuminen ei todista, ettei iskuja ollut.\n"
-"Rintaman pinta-alat ovat DeepStaten kartasta. Kuukausimuutos sisältää myös kartan takautuvat tarkennukset. Kartan maan ääriviiva on karkea.\n"
-"YK:n siviiliuhriluvut sisältävät vain vahvistetut tapaukset, ja todellinen määrä on suurempi. Ne on kirjattu ohjelmaan käsin.\n"
+"HOW TO READ THE FIGURES\n"
+"Losses are claims by the General Staff of Ukraine. They are estimates by a party to the war and have not been independently verified. Personnel losses include both killed and wounded, so the figure is not a death toll.\n"
+"Each day's report is published in the morning and covers the previous 24 hours.\n"
+"A negative day is a correction by the source to earlier figures. A dash means there is no data. An asterisk (*) marks a period still in progress.\n"
+"In the overview, \"change\" compares the average of the last 30 days with the 30 days before them. \"Rank\" tells how high the day ranks in the whole war.\n"
+"Confirmed losses (Oryx) are counted from photos and videos. They are a minimum: real losses are higher on both sides.\n"
+"Air raid figures are based on reports by the Ukrainian Air Force, and the dataset is updated with a delay. A missing day does not prove that there were no attacks.\n"
+"Occupied areas come from the DeepState map. The monthly change also includes later refinements to the map. The outline of the country is only approximate.\n"
+"UN civilian casualty figures include verified cases only, and the real number is higher. They were entered into the program by hand.\n"
 "\n"
-"LÄHTEET\n"
-"Tappiot: Ukrainan yleisesikunta, koonnut Petro Ivaniuk (github.com/PetroIvaniuk/2022-Ukraine-Russia-War-Dataset, MIT)\n"
-"Uusin päiväraportti, jos edellinen ei ole vielä päivittynyt: russianwarship.rip\n"
-"Vahvistetut tappiot: Oryx, koonnut Lee Drake (github.com/leedrake5/Russia-Ukraine, MIT)\n"
-"Ilmaiskut: CSIS Futures Lab (csis-ilab.github.io/js-missile-tracker)\n"
-"Rintama: DeepState (deepstatemap.live), epävirallinen rajapinta\n"
-"Siviiliuhrit: YK:n ihmisoikeusvaltuutetun toimisto OHCHR (ukraine.ohchr.org)\n"
-"Uutiset: Ukrainska Pravda, Kyiv Independent, Ukrinform ja Yle\n";
+"SOURCES\n"
+"Losses: General Staff of Ukraine, compiled by Petro Ivaniuk (github.com/PetroIvaniuk/2022-Ukraine-Russia-War-Dataset, MIT)\n"
+"Newest daily report, if the dataset above lags behind: russianwarship.rip\n"
+"Confirmed losses: Oryx, compiled by Lee Drake (github.com/leedrake5/Russia-Ukraine, MIT)\n"
+"Air raids: CSIS Futures Lab (csis-ilab.github.io/js-missile-tracker)\n"
+"Front line: DeepState (deepstatemap.live), unofficial API\n"
+"Civilian casualties: UN Human Rights Office, OHCHR (ukraine.ohchr.org)\n"
+"News: Ukrainska Pravda, Kyiv Independent, Ukrinform and Yle News\n";
 static void draw_help(void) {
     int w = W - 4 > 100 ? 100 : W - 4, rows = bot_y() - top_y() + 1; Lines l = wrap_text(HELP, w);
     clampi(&htop, 0, l.n > rows ? l.n - rows : 0);
     for (int i = 0; i < rows && htop + i < l.n; i++) {
-        const char *s = l.v[htop + i]; bool hd = !strcmp(s, "NÄPPÄIMET") || !strcmp(s, "LÄHTEET") || !strcmp(s, "MITEN LUKUJA LUETAAN");
+        const char *s = l.v[htop + i]; bool hd = !strcmp(s, "KEYS") || !strcmp(s, "SOURCES") || !strcmp(s, "HOW TO READ THE FIGURES");
         t_put(2, top_y() + i, hd ? S_HEAD : S_NORM, s);
     }
     free_lines(&l);
 }
 
-/* ---------------------------------------------------------------- kehys */
+/* ---------------------------------------------------------------- frame */
 static bool prompt; static char pbuf[16];
 void v_draw(void) {
-    static const char *LN[9] = {"Yleiskuva","Päivät","Jaksot","Kaavio","Ilmaiskut","Rintama","Vahvistetut","Ennätykset","Uutiset"};
-    static const char *SN[9] = {"Yleis","Päivät","Jaksot","Kaavio","Ilma","Rintama","Oryx","Ennät.","Uutiset"};
+    static const char *LN[9] = {"Overview","Days","Periods","Chart","Air raids","Front line","Confirmed","Records","News"};
+    static const char *SN[9] = {"Overview","Days","Periods","Chart","Raids","Front","Oryx","Records","News"};
     static const char *HK[NVIEW] = {
-        "1–9 näkymä  g päivä  r päivitä  ? ohje  q lopeta",
-        "↑↓ päivä  ←→ sarakkeet  Enter tiedot  g siirry päivään  ? ohje  q lopeta",
-        "↑↓ jakso  +/− jakson pituus  a summa/keskiarvo  ←→ sarakkeet  Enter päivät",
-        "↑↓ luokka  ←→ ajankohta  +/− jakson pituus  k kertymä  Enter päivät",
-        "↑↓ ajankohta  +/− jakson pituus  Enter päivän tiedot  ? ohje", NULL,
-        "↑↓ selaa  ? ohje ja lähteet", "←→ luokka  ? ohje", "↑↓ uutinen  Enter lue  ? ohje", "↑↓ selaa  Esc takaisin"};
+        "1–9 view  g go to date  r refresh  ? help  q quit",
+        "↑↓ day  ←→ columns  Enter details  g go to date  ? help  q quit",
+        "↑↓ period  +/− period length  a sum/average  ←→ columns  Enter days",
+        "↑↓ category  ←→ time  +/− period length  c running total  Enter days",
+        "↑↓ time  +/− period length  Enter day details  ? help", NULL,
+        "↑↓ browse  ? help and sources", "←→ category  ? help", "↑↓ story  Enter read  ? help", "↑↓ scroll  Esc back"};
     t_clear();
-    if (W < 60 || H < 16) { t_put(0, 0, S_BOLD, "Ikkuna on liian pieni."); t_put(0, 1, S_NORM, fmt("Nyt %d×%d, tarvitaan 60×16.", W, H)); return; }
+    if (W < 60 || H < 16) { t_put(0, 0, S_BOLD, "The window is too small."); t_put(0, 1, S_NORM, fmt("Now %d×%d, at least 60×16 needed.", W, H)); return; }
     t_fill(0, 0, W, S_BAR, ' ');
     int x = t_put(1, 0, ST(220, 24, BOLD), "DCWAR");
-    x = t_put(x + 2, 0, S_BAR, W >= 100 ? "Venäjän hyökkäyssota Ukrainaan" : "Ukrainan sota");
-    x = t_put(x, 0, S_BAR, fmt(" · %s. päivä", num(today() - WAR_START + 1)));
+    x = t_put(x + 2, 0, S_BAR, W >= 100 ? "Russia's war of aggression against Ukraine" : "War in Ukraine");
+    x = t_put(x, 0, S_BAR, fmt(" · day %s", num(today() - WAR_START + 1)));
     if (*v_status) { int w = W - x - 4; if (w > 0) t_putr(x + 3, 0, w, ST(252, 24, 0), v_status); }
     x = 0;
     for (int i = 0; i < 9; i++) x = t_put(x, 1, i == view ? S_SEL : S_DIM, fmt(" %d %s ", i + 1, W >= 104 ? LN[i] : SN[i])) - (W < 90 ? 1 : 0);
 
     if (!D->nday && view != V_HELP && view != V_NEWS) {
-        t_put(2, 3, S_BOLD, "Dataa ei ole vielä.");
-        t_put(2, 4, S_NORM, *v_status ? "Ensimmäinen haku kestää noin puoli minuuttia." : "Paina r, niin tiedot haetaan verkosta.");
+        t_put(2, 3, S_BOLD, "No data yet.");
+        t_put(2, 4, S_NORM, *v_status ? "The first download takes about half a minute." : "Press r to download the data.");
     } else switch (view) {
         case V_OVER: draw_over(); break;   case V_DAYS: draw_days(); break;
         case V_PER: draw_per(); break;     case V_CHART: draw_chart(); break;
@@ -707,11 +707,11 @@ void v_draw(void) {
         case V_FRONT: if (frsub == 0) draw_map(); else if (frsub == 1) draw_areas(); else draw_events(); break;
     }
     t_fill(0, H - 1, W, S_BAR, ' ');
-    if (prompt) { x = t_put(1, H - 1, ST(220, 24, BOLD), "Päivä (p.k.vvvv): "); x = t_put(x, H - 1, S_BAR, pbuf); t_cell(x, H - 1, S_BAR, '_'); return; }
-    const char *h = view == V_FRONT ? (frsub == 0 ? "nuolet siirrä  +/− zoomaa  i itärintama  0 koko maa  Enter pinta-alat"
-                  : frsub == 1 ? "↑↓ kuukausi  Enter tapahtumat  ? ohje" : "↑↓ tapahtuma  Enter kartta  ? ohje")
-                  : view == V_NEWS && reading ? "↑↓ vieritä  ←→ edellinen/seuraava  Esc takaisin"
-                  : view == V_DAYS && daydet && W < 124 ? "← edellinen päivä  → seuraava päivä  Esc luettelo  g siirry päivään" : HK[view];
+    if (prompt) { x = t_put(1, H - 1, ST(220, 24, BOLD), "Date (YYYY-MM-DD or D.M.YYYY): "); x = t_put(x, H - 1, S_BAR, pbuf); t_cell(x, H - 1, S_BAR, '_'); return; }
+    const char *h = view == V_FRONT ? (frsub == 0 ? "arrows move  +/− zoom  e eastern front  0 whole country  Enter areas"
+                  : frsub == 1 ? "↑↓ month  Enter events  ? help" : "↑↓ event  Enter map  ? help")
+                  : view == V_NEWS && reading ? "↑↓ scroll  ←→ previous/next  Esc back"
+                  : view == V_DAYS && daydet && W < 124 ? "← previous day  → next day  Esc list  g go to date" : HK[view];
     t_putw(1, H - 1, W - 2, S_BAR, h);
 }
 
@@ -722,9 +722,9 @@ int v_key(int k) {
         else if (k == K_BS) { if (n) pbuf[n-1] = 0; }
         else if (k == K_ENTER) {
             int d = parse_user_date(pbuf); prompt = false;
-            if (d == NA) { if (n) snprintf(v_status, sizeof v_status, "Päivää ei tunnistettu"); }
+            if (d == NA) { if (n) snprintf(v_status, sizeof v_status, "Date not recognised"); }
             else { daysel = d; if (D->nday && d < D->day[0].date) daysel = D->day[0].date; view = V_DAYS; }
-        } else if (n < sizeof pbuf - 1 && ((k >= '0' && k <= '9') || k == '.' || k == '-')) { pbuf[n] = (char)k; pbuf[n+1] = 0; }
+        } else if (n < sizeof pbuf - 1 && ((k >= '0' && k <= '9') || k == '.' || k == '-' || k == '/')) { pbuf[n] = (char)k; pbuf[n+1] = 0; }
         return V_OK;
     }
     bool used = false;

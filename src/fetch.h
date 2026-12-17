@@ -1,13 +1,13 @@
-/* Datan haku verkosta paikalliseen välimuistiin curl-ohjelmalla. */
+/* Downloads data into a local cache with the curl program. */
 #ifndef FETCH_H
 #define FETCH_H
 #include <stdbool.h>
 #include <sys/types.h>
-const char *cache_path(const char *name);       /* kiertävä puskuri */
+const char *cache_path(const char *name);       /* rotating buffer */
 bool  cache_init(void);
-/* Hakee vanhentuneet tiedostot. Viestit (rivejä) kirjoitetaan fd:hen:
- *   P teksti = edistyminen, E teksti = virhe, L = lataa data uudelleen. */
+/* Fetches stale files. Messages (lines) are written to fd:
+ *   P text = progress, E text = error, L = reload the data. */
 int   update_all(bool force, int fd);
-/* Sama lapsiprosessissa; *fd saa putken lukupään. -1 = ei käynnistynyt. */
+/* Same in a child process; *fd gets the read end of a pipe. -1 = not started. */
 pid_t update_start(bool force, int *fd);
 #endif

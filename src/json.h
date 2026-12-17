@@ -1,4 +1,4 @@
-/* Pieni JSON-jäsennin. Puu elää yhdessä muistialueessa ja vapautetaan kerralla. */
+/* Small JSON parser. The whole tree is allocated in blocks and freed at once. */
 #ifndef JSON_H
 #define JSON_H
 #include <stddef.h>
@@ -8,8 +8,8 @@ typedef struct JNode {
     struct JNode *child, *next;
 } JNode;
 typedef struct { JNode *root; void *blocks; char *buf; } JDoc;
-JDoc   j_load(const char *path);                 /* root = NULL, jos virhe */
+JDoc   j_load(const char *path);                 /* root = NULL on error */
 void   j_free(JDoc *d);
 JNode *j_get(const JNode *o, const char *key);
-const char *j_str(const JNode *o, const char *key);   /* "" jos puuttuu */
+const char *j_str(const JNode *o, const char *key);   /* "" if missing */
 #endif

@@ -1,10 +1,10 @@
-/* Pääte: ruutupuskuri, josta lähetetään vain muutokset (nopea SSH:n yli). */
+/* Terminal: a screen buffer that sends only what changed (fast over SSH). */
 #ifndef TERM_H
 #define TERM_H
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Tyyli: edusta, tausta (0-255 tai DEF) ja määreet. */
+/* Style: foreground, background (0-255 or DEF) and attributes. */
 #define DEF 256
 #define ST(fg, bg, at) ((uint32_t)(fg) | (uint32_t)(bg) << 9 | (uint32_t)(at) << 18)
 enum { BOLD = 1, REV = 2, UNDER = 4 };
@@ -29,14 +29,14 @@ bool t_init(void);
 void t_end(void);
 void t_size(void);
 void t_clear(void);
-void t_redraw(void);                /* unohda vanha sisältö, piirrä kaikki */
-bool t_flush(void);                 /* false = yhteys poikki */
-int  t_key(void);                   /* 0 = ei näppäintä, -1 = syöte loppui */
+void t_redraw(void);                /* forget the old content, redraw everything */
+bool t_flush(void);                 /* false = connection lost */
+int  t_key(void);                   /* 0 = no key, -1 = end of input */
 
 void t_cell(int x, int y, uint32_t st, uint32_t ch);
-int  t_put(int x, int y, uint32_t st, const char *s);              /* palauttaa uuden x:n */
-int  t_putw(int x, int y, int w, uint32_t st, const char *s);      /* vasen, leikataan */
-void t_putr(int x, int y, int w, uint32_t st, const char *s);      /* oikea reuna x+w */
+int  t_put(int x, int y, uint32_t st, const char *s);              /* returns the new x */
+int  t_putw(int x, int y, int w, uint32_t st, const char *s);      /* left-aligned, truncated */
+void t_putr(int x, int y, int w, uint32_t st, const char *s);      /* right edge at x+w */
 void t_fill(int x, int y, int w, uint32_t st, uint32_t ch);
-void t_restyle(int x, int y, int w, uint32_t st);                  /* valintarivi */
+void t_restyle(int x, int y, int w, uint32_t st);                  /* selected row */
 #endif

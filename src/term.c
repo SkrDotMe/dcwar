@@ -82,7 +82,7 @@ bool t_flush(void) {
         if (c->st != st) { n += sgr(b + n, c->st); st = c->st; }
         n += (size_t)u_put(c->ch, b + n);
         *o = *c; px = x + 1; py = y;
-        if (px == W) px = -1;       /* rivinvaihdon tila vaihtelee päätteittäin */
+        if (px == W) px = -1;       /* wrap state differs between terminals */
     }
     if (n) n += (size_t)sprintf(b + n, "\x1b[0m");
     return out(b, n);
@@ -113,7 +113,7 @@ void t_restyle(int x, int y, int w, uint32_t st) {
     for (int i = x; i < x + w; i++) if (i >= 0 && i < W && y >= 0 && y < H) cur[y * W + i].st = st;
 }
 
-/* --- näppäimet --- */
+/* --- keys --- */
 static unsigned char kb[256]; static int kn, kp;
 static int byte(int wait_ms) {
     if (kp < kn) return kb[kp++];
@@ -133,9 +133,9 @@ int t_key(void) {
     if (c == '\t') return K_TAB;
     if (c == 127 || c == 8) return K_BS;
     if (c == 3) return 'q';
-    if (c == 12) { t_redraw(); return K_HOME + 100; }   /* Ctrl-L: piirrä uudelleen */
+    if (c == 12) { t_redraw(); return K_HOME + 100; }   /* Ctrl-L: redraw */
     if (c != 27) return c;
-    /* Hidas yhteys voi pilkkoa koodin osiin, joten odotetaan hetki jatkoa. */
+    /* A slow connection can split the sequence, so wait briefly for the rest. */
     c = byte(120);
     if (c < 0) return K_ESC;
     if (c != '[' && c != 'O') return K_ESC;
@@ -153,5 +153,5 @@ int t_key(void) {
         case 1: case 7: return K_HOME; case 4: case 8: return K_END;
         case 5: return K_PGUP; case 6: return K_PGDN; }
     }
-    return K_HOME + 100;                                /* tuntematon: ohitetaan */
+    return K_HOME + 100;                                /* unknown: ignored */
 }
