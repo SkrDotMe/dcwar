@@ -82,6 +82,7 @@ set -g status-right-length 90
 - Loss figures are claims by the General Staff of Ukraine and have not been independently verified. The personnel figure includes both killed and wounded.
 - Data is stored in `~/.cache/dcwar` (about 4 MB, plus about 0.5 MB for each older map you view). While open, the program checks for new data every 10 minutes.
 - Milestone dates are projections from the average pace of the last 30 days.
+- Colours look best with 256 colours. If they look coarse inside tmux or screen, the terminal outside probably reports only 8: check that `echo $TERM` prints something like `xterm-256color` before you start tmux or screen.
 - The air raid dataset is updated with a delay at its source.
 - The UN civilian casualty figures are entered by hand in `src/views.h`.
 - The DeepState API is unofficial and may change. If a source does not respond, the program shows the data it fetched last.

@@ -719,7 +719,7 @@ void v_draw(void) {
     t_clear();
     if (W < 60 || H < 16) { t_put(0, 0, S_BOLD, "The window is too small."); t_put(0, 1, S_NORM, fmt("Now %d×%d, at least 60×16 needed.", W, H)); return; }
     t_fill(0, 0, W, S_BAR, ' ');
-    int x = t_put(1, 0, ST(220, 24, BOLD), "DCWAR");
+    int x = t_put(1, 0, ST(226, 24, BOLD), "DCWAR");
     x = t_put(x + 2, 0, S_BAR, W >= 100 ? "Russia's war of aggression against Ukraine" : "War in Ukraine");
     x = t_put(x, 0, S_BAR, fmt(" · day %s", num(today() - WAR_START + 1)));
     if (*v_status) { int w = W - x - 4; if (w > 0) t_putr(x + 3, 0, w, ST(252, 24, 0), v_status); }
@@ -738,7 +738,7 @@ void v_draw(void) {
         case V_FRONT: if (frsub == 0) map_draw(top_y(), bot_y()); else if (frsub == 1) draw_areas(); else draw_events(); break;
     }
     t_fill(0, H - 1, W, S_BAR, ' ');
-    if (prompt) { x = t_put(1, H - 1, ST(220, 24, BOLD), prompt == P_FIND ? "Search: " : "Date (YYYY-MM-DD or D.M.YYYY): "); x = t_put(x, H - 1, S_BAR, pbuf); t_cell(x, H - 1, S_BAR, '_'); return; }
+    if (prompt) { x = t_put(1, H - 1, ST(226, 24, BOLD), prompt == P_FIND ? "Search: " : "Date (YYYY-MM-DD or D.M.YYYY): "); x = t_put(x, H - 1, S_BAR, pbuf); t_cell(x, H - 1, S_BAR, '_'); return; }
     const char *h = view == V_FRONT ? (frsub == 0 ? "PgUp/PgDn month  d changes  arrows move  +/− zoom  e east  0 all  Enter areas"
                   : frsub == 1 ? "↑↓ month  m map of the month  Enter events  ? help"
                   : from_find ? "↑↓ event  m map of the month  Esc search results" : "↑↓ event  m map of the month  / search  Enter map")
