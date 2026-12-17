@@ -2,6 +2,18 @@
 
 Statistics on Russia's war of aggression against Ukraine, in your terminal. C11, no libraries. Runs on Linux.
 
+![Overview: Russian losses for the latest day, averages and totals](docs/overview.png)
+
+The eastern front, with changes over a year highlighted:
+
+![Front line map of eastern Ukraine with newly occupied areas highlighted](docs/map.png)
+
+Personnel losses by month, with a moving average and the year before:
+
+![Bar chart of monthly personnel losses](docs/chart.png)
+
+Screenshots taken on 17 December 2026.
+
 ## Install
 
 You need `gcc`, `make` and `curl`.
