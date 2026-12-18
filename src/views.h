@@ -5,6 +5,7 @@ extern Data *D;                         /* current data, never NULL */
 extern char v_status[160];              /* update status in the title bar */
 enum { V_QUIT, V_OK, V_REFRESH };
 void v_draw(void);
+void v_data(Data *n);                   /* switch to new data, keeping the place in lists */
 int  v_key(int k);
 
 /* The UN civilian casualty figures have no machine-readable feed: update by hand. */

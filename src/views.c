@@ -11,7 +11,7 @@
 Data *D;
 char v_status[160];
 
-enum { V_OVER, V_DAYS, V_PER, V_CHART, V_RAIDS, V_FRONT, V_ORYX, V_REC, V_NEWS, V_HELP, V_FIND, NVIEW };
+enum { V_OVER, V_DAYS, V_PER, V_CHART, V_RAIDS, V_FRONT, V_ORYX, V_REC, V_NEWS, V_NOW, V_HELP, V_FIND, NVIEW };
 static int view, prev_view;
 
 typedef struct { int cur, top; } List;
@@ -50,6 +50,7 @@ static int  top_y(void) { return 2; }
 static int  bot_y(void) { return H - 2; }               /* last content row */
 static double pct(double a, double b) { return b > 0 ? 100 * a / b : NAN; }
 
+static const char *dec2(double v) { return isnan(v) ? "–" : fmt("%.2f", v); }
 static const char *stamp(time_t t, bool full) {
     struct tm tm; if (!t) return "";
     localtime_r(&t, &tm);
@@ -67,7 +68,7 @@ static void spark(int x, int y, int w, int cat, int idx) {
     }
 }
 static void draw_over(void) {
-    int n = D->nday, y = top_y(), i = n - 1;
+    int n = D->nday, y = top_y(), i = n - 1, rw = W >= 150 ? 109 : W;      /* leaves room for the news on the right */
     const Day *d = &D->day[i];
     int x = t_put(1, y, S_BOLD, fmt("Russian losses %s", fdate(d->date)));
     t_put(x + 1, y, S_DIM, fmt("· day %s of the war · General Staff of Ukraine", num(d->date - WAR_START + 1)));
@@ -91,10 +92,15 @@ static void draw_over(void) {
         if (sw) spark(76, y, sw, c, i);
     }
     y += H >= 25 ? 2 : 1;
+    if (D->nalert && y <= bot_y()) {
+        x = t_put(1, y, S_HEAD, "Air alerts "); bool ok = alerts_fresh(D); int last; const Alert *al[NREGION];
+        t_putw(x, y, rw - x - 1, ok ? alert_list(D, al, &last) > last ? S_YEL : S_NORM : S_DIM, ok ? alert_text(D) : "no current data");
+        y++;
+    }
     if (D->narea && y <= bot_y()) {
         const Area *a = &D->area[D->narea - 1], *b = D->narea > 1 ? a - 1 : NULL;
         x = t_put(1, y, S_HEAD, "Front line ");
-        t_putw(x, y, W - x - 1, S_NORM, fmt("%s km² occupied (%s%%)%s · %s", num(lround(a->after + a->before)), dec1(a->pct),
+        t_putw(x, y, rw - x - 1, S_NORM, fmt("%s km² occupied (%s%%)%s · %s", num(lround(a->after + a->before)), dec1(a->pct),
             b ? fmt(", %s km² this month", numsign(lround(a->after + a->before - b->after - b->before))) : "", fdate(a->date)));
         y++;
     }
@@ -102,12 +108,18 @@ static void draw_over(void) {
         const Raid *r = &D->raid[D->nraid - 1]; long l = 0, t = 0; int from = r->date - 29;
         for (int k = D->nraid - 1; k >= 0 && D->raid[k].date >= from; k--) { l += D->raid[k].launched; t += D->raid[k].destroyed; }
         x = t_put(1, y, S_HEAD, "Air raids  ");
-        t_putw(x, y, W - x - 1, S_NORM, fmt("%s launched in 30 days, %s%% intercepted · until %s", num(l), dec1(pct((double)t, (double)l)), fdate(r->date)));
+        t_putw(x, y, rw - x - 1, S_NORM, fmt("%s launched in 30 days, %s%% intercepted · until %s", num(l), dec1(pct((double)t, (double)l)), fdate(r->date)));
         y++;
     }
     if (y <= bot_y()) {
         x = t_put(1, y, S_HEAD, "Civilians  ");
-        t_putw(x, y, W - x - 1, S_NORM, fmt("UN verified: %s killed, %s injured (%s)", num(UN_KILLED), num(UN_INJURED), fdate(parse_iso(UN_DATE))));
+        t_putw(x, y, rw - x - 1, S_NORM, fmt("UN verified: %s killed, %s injured (%s)", num(UN_KILLED), num(UN_INJURED), fdate(parse_iso(UN_DATE))));
+        y++;
+    }
+    double e[NE]; for (int k = 0; k < NE; k++) e[k] = econ_last(D, k, today(), NULL);
+    if (y <= bot_y() && !(isnan(e[E_BRENT]) && isnan(e[E_RUB]) && isnan(e[E_RATE]))) {
+        x = t_put(1, y, S_HEAD, "Economy    ");
+        t_putw(x, y, rw - x - 1, S_NORM, fmt("Brent crude $%s · %s roubles per dollar · Russian key rate %s%%", dec2(e[E_BRENT]), dec2(e[E_RUB]), dec2(e[E_RATE])));
         y++;
     }
     /* News on the right in a wide window, otherwise below. */
@@ -201,10 +213,10 @@ static void draw_per(void) {
     for (int u = U_WEEK; u < NU; u++) x = t_put(x, y, u == (int)punit ? S_SEL : S_DIM, fmt(" %s ", UNIT[u])) + 1;
     t_put(x + 1, y, S_DIM, pavg ? "daily average" : "sum");
     y++;
-    int nc = (W - 19) / 10, rows = bot_y() - y; if (nc > NC + 2) nc = NC + 2;
-    clampi(&pcol, 0, NC + 2 - nc);
+    int nc = (W - 19) / 10, rows = bot_y() - y; if (nc > NC + 2 + NE) nc = NC + 2 + NE;
+    clampi(&pcol, 0, NC + 2 + NE - nc);
     t_put(1, y, S_DIM, "period");
-    for (int c = 0; c < nc; c++) { int k = pcol + c; t_putr(16 + c * 10, y, 10, S_DIM, k < NC ? CATS[k] : k == NC ? "Air raids" : "interc. %"); }
+    for (int c = 0; c < nc; c++) { int k = pcol + c; t_putr(16 + c * 10, y, 10, S_DIM, k < NC ? CATS[k] : k == NC ? "Air raids" : k == NC + 1 ? "interc. %" : ECONS[k - NC - 2]); }
     list_fit(&pl, n, rows);
     for (int i = 0; i < rows && pl.top + i < n; i++) {
         const Period *q = &p[n - 1 - pl.top - i]; int yy = y + 1 + i;
@@ -212,6 +224,7 @@ static void draw_per(void) {
         for (int c = 0; c < nc; c++) {
             int k = pcol + c; const char *s = "–"; bool ok = true;
             if (k < NC) { ok = q->known[k] > 0; if (ok) s = pavg ? dec1((double)q->sum[k] / q->known[k]) : num(q->sum[k]); }
+            else if (k >= NC + 2) { ok = !isnan(q->ec[k - NC - 2]); s = dec2(q->ec[k - NC - 2]); }  /* always an average */
             else { ok = q->rdays > 0; if (ok) s = k == NC ? (pavg ? dec1((double)q->rl / q->ndays) : num(q->rl)) : dec1(pct(q->rd, q->rl)); }
             t_putr(16 + c * 10, yy, 10, ok ? S_NORM : S_DIM, s);
         }
@@ -244,14 +257,25 @@ static long nice_max(long v) {
     long b = 1; if (v < 4) return 4;
     for (;; b *= 10) { if (v <= b) return b; if (v <= 2 * b) return 2 * b; if (v <= 4 * b) return 4 * b; if (v <= 6 * b) return 6 * b; if (v <= 8 * b) return 8 * b; }
 }
-static const char *ser_name(int s) { return s < NC ? CAT[s] : s == NC ? "Air raids: launched" : "Air raids: intercepted"; }
+/* Series: the loss categories, two for air raids and the economy. Economic
+ * figures are averages, handled in hundredths, and have no running total. */
+enum { NSER = NC + 2 + NE };
+static bool is_econ(int s) { return s >= NC + 2; }
+static long econ_max(long v) {                          /* tighter than nice_max */
+    static const int S[10] = {10, 12, 16, 20, 24, 30, 40, 50, 60, 80};
+    for (long b = 1; b < 100000000; b *= 10) for (int i = 0; i < 10; i++) if (v <= S[i] * b) return S[i] * b;
+    return v;
+}
+static const char *ser_name(int s) { return s < NC ? CAT[s] : s == NC ? "Air raids: launched" : s == NC + 1 ? "Air raids: intercepted" : ECON[s - NC - 2]; }
+static const char *sval(int s, long v) { return !is_econ(s) || v == NA ? num(v) : fmt("%.2f", (double)v / 100); }
 static int cother = -1; static bool cavg, cyear;        /* overlays: second category, average, year earlier */
 static const int AVGN[NU] = {7, 4, 3, 4, 3};
 static const char *AVGS[NU] = {"7-day average", "4-week average", "3-month average", "4-quarter average", "3-year average"};
 static long *series(const Period *p, int n, int s) {
     long *v = xcalloc((size_t)n, sizeof *v), run = 0;
     for (int i = 0; i < n; i++) {
-        if (s < NC) v[i] = ccum ? p[i].tot[s] : p[i].known[s] ? p[i].sum[s] : NA;
+        if (is_econ(s)) v[i] = isnan(p[i].ec[s - NC - 2]) ? NA : lround(p[i].ec[s - NC - 2] * 100);
+        else if (s < NC) v[i] = ccum ? p[i].tot[s] : p[i].known[s] ? p[i].sum[s] : NA;
         else { int q = s == NC ? p[i].rl : p[i].rd; run += q; v[i] = p[i].rdays ? (ccum ? run : q) : NA; }
     }
     return v;
@@ -282,9 +306,9 @@ static long *shifted(const Period *p, const long *v, int n, Unit u) {
 static void draw_chart(void) {
     Period *p; int n = build_periods(D, cunit, &p), y0 = top_y();
     int x0 = 11, pw = W - x0 - 1, yt = y0 + 3, ph = bot_y() - 1 - yt; if (!n || ph < 3 || pw < 10) { free(p); return; }
-    long *v = series(p, n, cser);
+    long *v = series(p, n, cser); bool cum = ccum && !is_econ(cser);
     long *ov[3] = {cother >= 0 ? series(p, n, cother) : NULL, cyear ? shifted(p, v, n, cunit) : NULL,
-                   cavg && !ccum ? moving(p, v, n, AVGN[cunit]) : NULL};
+                   cavg && !cum ? moving(p, v, n, AVGN[cunit]) : NULL};
     static const uint32_t OC[3] = {213, 214, 231}, OG[3] = {0xD7, 0x2022, 0x2501};
     int sel = 0; for (int i = 0; i < n; i++) if (p[i].start <= cdate) sel = i;
     int bw = pw / n; if (bw < 1) bw = 1; if (bw > 12) bw = 12;
@@ -295,15 +319,15 @@ static void draw_chart(void) {
     clampi(&cfirst, 0, n - vis);
 
     int x = t_put(1, y0, S_BOLD, ser_name(cser));
-    x = t_put(x + 2, y0, S_DIM, ccum ? "running total" : "sum per period") + 2;
+    x = t_put(x + 2, y0, S_DIM, cum ? "running total" : is_econ(cser) ? "average" : "sum per period") + 2;
     for (int u = U_DAY; u < NU; u++) x = t_put(x, y0, u == (int)cunit ? S_SEL : S_DIM, fmt(" %s ", UNIT[u]));
     x = t_put(1, y0 + 1, S_YEL, fmt("%s%s: ", period_name(&p[sel], cunit, true), p[sel].partial ? " (in progress)" : ""));
-    x = t_put(x, y0 + 1, S_BOLD, num(v[sel]));
-    if (!ccum && cunit != U_DAY && v[sel] != NA) {
+    x = t_put(x, y0 + 1, S_BOLD, sval(cser, v[sel]));
+    if (!cum && !is_econ(cser) && cunit != U_DAY && v[sel] != NA) {
         int k = cser < NC ? p[sel].known[cser] : p[sel].ndays;
         x = t_put(x, y0 + 1, S_DIM, fmt(" · %s per day", dec1((double)v[sel] / k)));
     }
-    if (!ccum && sel && v[sel] != NA && v[sel-1] != NA && v[sel-1] > 0 && !p[sel].partial)
+    if (!cum && sel && v[sel] != NA && v[sel-1] != NA && v[sel-1] > 0 && !p[sel].partial)
         t_put(x, y0 + 1, S_DIM, fmt(" · %+.0f%% on previous", 100.0 * (double)(v[sel] - v[sel-1]) / (double)v[sel-1]));
 
     /* The year before and the average share the scale of the bars; another category has its own. */
@@ -313,16 +337,16 @@ static void draw_chart(void) {
         if (ov[1] && ov[1][i] != NA && ov[1][i] > mx) mx = ov[1][i];
         if (ov[0] && ov[0][i] != NA && ov[0][i] > mo) mo = ov[0][i];
     }
-    mx = nice_max(mx); mo = nice_max(mo);
+    mx = is_econ(cser) ? econ_max(mx) : nice_max(mx); mo = cother >= 0 && is_econ(cother) ? econ_max(mo) : nice_max(mo);
     for (int r = 0; r < ph; r++) {
         bool tick = r == 0 || r == ph - 1 || (ph >= 8 && r == ph / 2);
         t_cell(x0 - 1, yt + r, S_DIM, tick ? 0x253C : 0x2502);
-        if (tick) t_putr(0, yt + r, x0 - 1, S_DIM, num(r == ph - 1 ? 0 : lround((double)mx * (ph - r) / ph)));
+        if (tick) t_putr(0, yt + r, x0 - 1, S_DIM, num(r == ph - 1 ? 0 : lround((double)mx * (ph - r) / ph / (is_econ(cser) ? 100 : 1))));
     }
     int next = 0;
     for (int i = 0; i < vis; i++) {
         int j = cfirst + i, bx = x0 + i * bw; long val = v[j];
-        uint32_t st = j == sel ? S_YEL : p[j].partial ? S_DIM : cser < NC ? S_BLUE : S_RED;
+        uint32_t st = j == sel ? S_YEL : p[j].partial ? S_DIM : cser < NC ? S_BLUE : is_econ(cser) ? S_GREEN : S_RED;
         if (val == NA || val <= 0) { if (j == sel) t_fill(bx, yt + ph - 1, bw - gap, S_YEL, 0x2581); }
         else {
             int lv = (int)((double)val * ph * 8 / (double)mx + 0.5); if (lv < 1) lv = 1;
@@ -343,10 +367,10 @@ static void draw_chart(void) {
     x = x0 + 2;
     for (int o = 2; o >= 0; o--) if (ov[o]) {
         long q = ov[o][sel]; const char *s;
-        if (o == 2) s = fmt("%s %s", AVGS[cunit], num(q));
-        else if (o == 0) s = fmt("%s %s (top %s)", cother < NC ? CAT[cother] : cother == NC ? "Raids launched" : "Raids intercepted", num(q), num(mo));
-        else if (q != NA && q > 0 && v[sel] != NA && !p[sel].partial) s = fmt("year earlier %s (%+.0f%%)", num(q), 100.0 * (double)(v[sel] - q) / (double)q);
-        else s = fmt("year earlier %s", num(q));
+        if (o == 2) s = fmt("%s %s", AVGS[cunit], sval(cser, q));
+        else if (o == 0) s = fmt("%s %s (top %s)", cother == NC ? "Raids launched" : cother == NC + 1 ? "Raids intercepted" : ser_name(cother), sval(cother, q), sval(cother, mo));
+        else if (q != NA && q > 0 && v[sel] != NA && !p[sel].partial) s = fmt("year earlier %s (%+.0f%%)", sval(cser, q), 100.0 * (double)(v[sel] - q) / (double)q);
+        else s = fmt("year earlier %s", sval(cser, q));
         t_cell(x, yt - 1, ST(OC[o], DEF, BOLD), OG[o]); int l = u_len(s); x = t_putw(x + 2, yt - 1, l < W - x - 5 ? l : W - x - 5, S_NORM, s) + 2;
         if (x > W - 12) break;
     }
@@ -358,8 +382,8 @@ static bool key_chart(int k) {
     for (int i = 0; i < n; i++) if (p[i].start <= cdate) sel = i;
     int mv = 0;
     switch (k) {
-    case K_UP: cser = (cser + NC + 1) % (NC + 2); break;
-    case K_DOWN: cser = (cser + 1) % (NC + 2); break;
+    case K_UP: cser = (cser + NSER - 1) % NSER; break;
+    case K_DOWN: cser = (cser + 1) % NSER; break;
     case K_LEFT: mv = -1; break;  case K_RIGHT: mv = 1; break;
     case K_PGUP: mv = -20; break; case K_PGDN: mv = 20; break;
     case K_HOME: mv = -n; break;  case K_END: mv = n; break;
@@ -368,9 +392,9 @@ static bool key_chart(int k) {
     case 'c': ccum = !ccum; break;
     case 'm': cavg = !cavg; break;
     case 'y': cyear = !cyear; break;
-    case 'x': cother = cother < 0 ? (cser + 1) % (NC + 2) : cother + 1;
+    case 'x': cother = cother < 0 ? (cser + 1) % NSER : cother + 1;
               if (cother == cser) cother++;
-              if (cother >= NC + 2) cother = -1;
+              if (cother >= NSER) cother = -1;
               break;
     case K_ENTER: if (n) { daysel = p[sel].end; view = V_DAYS; daydet = false; } break;
     default: r = false;
@@ -634,6 +658,34 @@ static bool key_news(int k) {
 
 /* ---------------------------------------------------------------- / search */
 static char query[64]; static List sl; static bool from_find; static int old_sub;
+/* News arrives while the user is reading. The selection follows the same item,
+ * except at the top of a list, where it stays on the newest. An article that is
+ * being read is kept even after it has dropped out of the feed. */
+static void shift(List *l, int to) { l->top += to - l->cur; l->cur = to; if (l->top < 0) l->top = 0; }
+static bool same_news(const News *a, const News *b) { return !strcmp(a->link, b->link) && !strcmp(a->title, b->title); }
+void v_data(Data *n) {
+    if (nl.cur < D->nnews && (nl.cur || reading)) {
+        News *a = &D->news[nl.cur]; int i = 0;
+        while (i < n->nnews && !same_news(a, &n->news[i])) i++;
+        if (i == n->nnews && reading) {
+            PUSH(n->news, n->nnews);
+            for (i = n->nnews - 1; i > 0 && n->news[i - 1].t < a->t; i--) n->news[i] = n->news[i - 1];
+            n->news[i] = (News){a->t, a->src, xstrdup(a->title), xstrdup(a->body), xstrdup(a->link)};
+        }
+        if (i < n->nnews) shift(&nl, i);
+    }
+    if (*query && sl.cur) {
+        Hit *o, *h; int no = search(D, query, &o), nh = search(n, query, &h);
+        if (sl.cur < no) for (int i = 0; i < nh; i++) {
+            const Hit *a = &o[sl.cur], *b = &h[i];
+            if (a->t != b->t || a->news != b->news) continue;
+            if (a->news ? !same_news(&D->news[a->i], &n->news[b->i]) : a->i != b->i) continue;
+            shift(&sl, i); break;
+        }
+        free(o); free(h);
+    }
+    data_free(D); D = n;
+}
 static void draw_find(void) {
     Hit *h; int n = search(D, query, &h), y = top_y(), rows = bot_y() - y - 1; list_fit(&sl, n, rows);
     int x = t_put(1, y, S_HEAD, "Search "); x = t_put(x, y, S_BOLD, query);
@@ -660,18 +712,83 @@ static bool key_find(int k) {
     return r;
 }
 
+/* ---------------------------------------------------------------- 0 now */
+static int ntop;
+static const char *lasted(time_t t, time_t now) {
+    long m = (long)(now - t) / 60; struct tm tm; if (!t) return "";
+    if (m < 0) m = 0;
+    if (m < 60) return fmt("%ld min", m);
+    if (m < 1440) return fmt("%ld h %02ld min", m / 60, m % 60);
+    if (m < 1440 * 30) return fmt("%ld d %ld h", m / 1440, m / 60 % 24);
+    localtime_r(&t, &tm); return fmt("since %.3s %d", MONTHS[tm.tm_mon], tm.tm_year + 1900);
+}
+static void draw_alerts(int x, int w) {
+    const Alert *a[NREGION]; int last, n = alert_list(D, a, &last), y = top_y(), rows = bot_y() - y; bool ok = alerts_fresh(D);
+    int q = t_put(x, y, S_HEAD, "Air alerts") + 1;
+    if (!D->nalert) { t_put(x, y + 1, S_DIM, "Alerts have not been fetched yet."); return; }
+    if (ok) t_put(q, y, S_DIM, fmt("%d of %d regions · %s", n, D->nalert, stamp(D->alert_t, false) + 7));
+    else t_put(q, y, S_YEL, fmt("out of date: %s", stamp(D->alert_t, false)));
+    clampi(&ntop, 0, n > rows ? n - rows : 0);
+    for (int i = 0; i < rows && ntop + i < n; i++) {
+        const Alert *e = a[ntop + i]; bool old = ntop + i >= n - last;
+        t_putw(x, y + 1 + i, 17, !ok || old ? S_DIM : S_RED, e->name);
+        t_putr(x + 17, y + 1 + i, w - 18, !ok || old ? S_DIM : S_NORM, lasted(e->since, ok ? time(NULL) : D->alert_t));
+    }
+    scrollbar(x + w, y + 1, rows, &(List){0, ntop}, n);
+    if (n + 4 > rows) return;
+    char b[512] = "No alert: "; size_t k = strlen(b); bool any = false;
+    for (int i = 0; i < D->nalert; i++) if (!D->alert[i].on) { k += (size_t)snprintf(b + k, sizeof b - k, "%s%s", any ? ", " : "", D->alert[i].name); any = true; }
+    Lines l = wrap_text(b, w - 1);
+    for (int i = 0; any && i < l.n && y + n + 2 + i <= bot_y(); i++) t_put(x, y + n + 2 + i, S_DIM, l.v[i]);
+    free_lines(&l);
+}
+static const char *deg(double v) { return isnan(v) ? "–" : fmt("%.0f°", fabs(v) < 0.5 ? 0 : v); }
+static void draw_now(void) {
+    bool wide = W >= 112; int lw = W < 90 ? 38 : 44, x = lw + 3, y = top_y(); draw_alerts(1, lw - 1);
+    int q = t_put(x, y, S_HEAD, "Front line weather") + 1;
+    if (!D->nwx) t_put(x, y + 1, S_DIM, "Not fetched yet.");
+    else {
+        t_put(q, y, S_DIM, stamp(D->wx[0].t, false)); if (wide) t_put(x + 42, y, S_DIM, "tomorrow");
+        for (int i = 0; i < D->nwx; i++) {
+            const Weather *a = &D->wx[i]; if (++y > bot_y()) return;
+            t_putw(x, y, 11, S_NORM, a->place); t_putr(x + 11, y, 5, S_BOLD, deg(a->temp));
+            t_putr(x + 16, y, 7, S_NORM, isnan(a->wind) ? "–" : fmt("%.0f m/s", a->wind)); t_putw(x + 25, y, W - x - 25, S_NORM, a->sky);
+            if (wide) t_putw(x + 42, y, W - x - 43, S_DIM, fmt("%s … %s, %s, %.0f m/s, %.1f mm", deg(a->tmin), deg(a->tmax), a->sky2, a->wind2, a->rain2));
+        }
+    }
+    y += 2; if (y + 1 > bot_y()) return;
+    t_put(x, y, S_HEAD, "Economy"); t_putr(x + 20, y, 8, S_DIM, "latest"); t_putr(x + 28, y, 7, S_DIM, "year");
+    if (wide) { t_put(x + 42, y, S_DIM, "date"); t_put(x + 55, y, S_DIM, "last 12 months"); }
+    static const char *N[NE] = {"Brent, $/barrel", "Roubles per $", "Key rate, %"};
+    for (int k = 0; k < NE; k++) {
+        int at; double v = econ_last(D, k, today(), &at), b; if (++y > bot_y()) return;
+        t_putw(x, y, 20, S_NORM, N[k]); t_putr(x + 20, y, 8, S_BOLD, dec2(v)); if (at == NA) continue;
+        b = econ_last(D, k, at - 365, NULL);
+        if (!isnan(b)) t_putr(x + 28, y, 7, S_DIM, k == E_RATE ? fmt("%+.2f", v - b) : fmt("%+.0f%%", 100 * (v - b) / b));
+        if (!wide) continue;
+        t_put(x + 42, y, S_DIM, fdate(at));
+        int w = W - x - 56 > 52 ? 52 : W - x - 56; double lo = 1e9, hi = 0;     /* scaled between the year's low and high */
+        for (int i = 0; i < w; i++) { double u = econ_last(D, k, at - (w - 1 - i) * 365 / w, NULL); if (u < lo) lo = u; if (u > hi) hi = u; }
+        for (int i = 0; i < w; i++) {
+            double u = econ_last(D, k, at - (w - 1 - i) * 365 / w, NULL); if (isnan(u)) continue;
+            t_cell(x + 55 + i, y, S_GREEN, 0x2581 + (uint32_t)(hi > lo ? (u - lo) * 7 / (hi - lo) : 3));
+        }
+    }
+    if (y + 2 <= bot_y()) t_putw(x, y + 2, W - x - 1, S_DIM, "History: last items in view 4");
+}
+
 /* ---------------------------------------------------------------- ? help */
 static int htop;
 static const char *HELP =
 "KEYS\n"
-"1–9 or Tab: change view.  ?: this help.  q: quit.\n"
+"1–9, 0 or Tab: change view.  ?: this help.  q: quit.\n"
 "Arrows, PgUp/PgDn, Home/End: browse.  Enter: open or switch subview.  Esc: back.\n"
 "g: go to a date, for example 2024-08-06 or 6.8.2024 (day first).  r: fetch fresh data now.\n"
 "/: search news and front line events. Enter opens a match, Esc returns to the results.\n"
 "+ and −: longer or shorter periods (views 3, 4 and 5), zoom on the map.\n"
 "Periods: a switches between sum and daily average.  Chart: up/down changes the category, c shows the running total.\n"
 "Chart comparisons: m moving average, y the same period a year earlier, x another category (press again for the next one; it has its own scale).\n"
-"Front line map: PgUp/PgDn go back and forward by a month, Home/End to the first and newest map. d chooses the changes to highlight: in a month, in a year or none. e zooms in on the eastern front, 0 shows the whole country. In the area and event lists m opens the map of that month.\n"
+"Front line map: PgUp/PgDn go back and forward by a month, Home/End to the first and newest map. d chooses the changes to highlight: in a month, in a year or none. e zooms in on the eastern front, a shows the whole country. On the newest map an exclamation mark and a white label show an air alert in the region of that city. In the area and event lists m opens the map of that month.\n"
 "Records: Enter shows the next milestones.\n"
 "\n"
 "HOW TO READ THE FIGURES\n"
@@ -682,6 +799,8 @@ static const char *HELP =
 "Confirmed losses (Oryx) are counted from photos and videos. They are a minimum: real losses are higher on both sides.\n"
 "Air raid figures are based on reports by the Ukrainian Air Force, and the dataset is updated with a delay. A missing day does not prove that there were no attacks.\n"
 "Occupied areas come from the DeepState map. The monthly change also includes later refinements to the map. The outline of the country is only approximate. Highlighted changes on the map include refinements too. Older maps are downloaded when first viewed, about 0.5 MB each.\n"
+"An air alert may cover only part of a region. The time next to it is from the last change reported by the source. Alerts are refreshed every minute, but delays and errors are possible: never rely on this program for your safety. Alerts that have lasted over a month (Luhansk and Sevastopol) are listed but not counted or shown on the map.\n"
+"Economic figures are averages of the period in views 3 and 4. More roubles per dollar means a weaker rouble. Brent is the world market price, and Russia sells its oil at a discount. The figures are published with a delay of a few days.\n"
 "UN civilian casualty figures include verified cases only, and the real number is higher. They were entered into the program by hand.\n"
 "\n"
 "SOURCES\n"
@@ -691,6 +810,9 @@ static const char *HELP =
 "Air raids: CSIS Futures Lab (csis-ilab.github.io/js-missile-tracker)\n"
 "Front line: DeepState (deepstatemap.live), unofficial API\n"
 "Civilian casualties: UN Human Rights Office, OHCHR (ukraine.ohchr.org)\n"
+"Air alerts: Ubilling aerial alerts (ubilling.net.ua/aerialalerts), unofficial\n"
+"Weather: Open-Meteo (open-meteo.com, CC BY 4.0)\n"
+"Oil price: U.S. Energy Information Administration via FRED, St. Louis Fed. Rouble and key rate: Bank for International Settlements (data.bis.org)\n"
 "News: Ukrainska Pravda, Kyiv Independent, Ukrinform and Yle News\n";
 static void draw_help(void) {
     int w = W - 4 > 100 ? 100 : W - 4, rows = bot_y() - top_y() + 1; Lines l = wrap_text(HELP, w);
@@ -705,15 +827,15 @@ static void draw_help(void) {
 /* ---------------------------------------------------------------- frame */
 static enum { P_NO, P_DATE, P_FIND } prompt; static char pbuf[64];
 void v_draw(void) {
-    static const char *LN[9] = {"Overview","Days","Periods","Chart","Air raids","Front line","Confirmed","Records","News"};
-    static const char *SN[9] = {"Overview","Days","Periods","Chart","Raids","Front","Oryx","Records","News"};
+    static const char *LN[10] = {"Overview","Days","Periods","Chart","Air raids","Front line","Confirmed","Records","News","Now"};
+    static const char *SN[10] = {"Overview","Days","Periods","Chart","Raids","Front","Oryx","Records","News","Now"};
     static const char *HK[NVIEW] = {
-        "1–9 view  g go to date  / search  r refresh  ? help  q quit",
+        "0–9 view  g go to date  / search  r refresh  ? help  q quit",
         "↑↓ day  ←→ columns  Enter details  g go to date  ? help  q quit",
         "↑↓ period  +/− period length  a sum/average  ←→ columns  Enter days",
         "↑↓ category  ←→ time  +/− period  c total  m average  y year ago  x compare",
         "↑↓ time  +/− period length  Enter day details  ? help", NULL,
-        "↑↓ browse  ? help and sources", "←→ category  Enter milestones  ? help", "↑↓ story  Enter read  / search  ? help", "↑↓ scroll  Esc back",
+        "↑↓ browse  ? help and sources", "←→ category  Enter milestones  ? help", "↑↓ story  Enter read  / search  ? help", "↑↓ scroll  r refresh  ? help and sources", "↑↓ scroll  Esc back",
         "↑↓ match  Enter open  / new search  Esc back"};
     map_want[0] = map_want[1] = 0;
     t_clear();
@@ -724,9 +846,9 @@ void v_draw(void) {
     x = t_put(x, 0, S_BAR, fmt(" · day %s", num(today() - WAR_START + 1)));
     if (*v_status) { int w = W - x - 4; if (w > 0) t_putr(x + 3, 0, w, ST(252, 24, 0), v_status); }
     x = 0;
-    for (int i = 0; i < 9; i++) x = t_put(x, 1, i == view ? S_SEL : S_DIM, fmt(" %d %s ", i + 1, W >= 104 ? LN[i] : SN[i])) - (W < 90 ? 1 : 0);
+    for (int i = 0; i < 10; i++) x = t_put(x, 1, i == view ? S_SEL : S_DIM, fmt(" %d %s ", (i + 1) % 10, W >= 106 ? LN[i] : i || W >= 92 ? SN[i] : "Main")) - (W < 92 ? 1 : 0);
 
-    if (!D->nday && view != V_HELP && view != V_NEWS && view != V_FIND) {
+    if (!D->nday && view != V_HELP && view != V_NEWS && view != V_FIND && view != V_NOW) {
         t_put(2, 3, S_BOLD, "No data yet.");
         t_put(2, 4, S_NORM, *v_status ? "The first download takes about half a minute." : "Press r to download the data.");
     } else switch (view) {
@@ -734,12 +856,13 @@ void v_draw(void) {
         case V_PER: draw_per(); break;     case V_CHART: draw_chart(); break;
         case V_RAIDS: draw_raids(); break; case V_ORYX: draw_oryx(); break;
         case V_REC: draw_rec(); break;     case V_NEWS: draw_news(); break;
+        case V_NOW: draw_now(); break;
         case V_HELP: draw_help(); break;   case V_FIND: draw_find(); break;
         case V_FRONT: if (frsub == 0) map_draw(top_y(), bot_y()); else if (frsub == 1) draw_areas(); else draw_events(); break;
     }
     t_fill(0, H - 1, W, S_BAR, ' ');
     if (prompt) { x = t_put(1, H - 1, ST(226, 24, BOLD), prompt == P_FIND ? "Search: " : "Date (YYYY-MM-DD or D.M.YYYY): "); x = t_put(x, H - 1, S_BAR, pbuf); t_cell(x, H - 1, S_BAR, '_'); return; }
-    const char *h = view == V_FRONT ? (frsub == 0 ? "PgUp/PgDn month  d changes  arrows move  +/− zoom  e east  0 all  Enter areas"
+    const char *h = view == V_FRONT ? (frsub == 0 ? "PgUp/PgDn month  d changes  arrows move  +/− zoom  e east  a all  Enter areas"
                   : frsub == 1 ? "↑↓ month  m map of the month  Enter events  ? help"
                   : from_find ? "↑↓ event  m map of the month  Esc search results" : "↑↓ event  m map of the month  / search  Enter map")
                   : view == V_NEWS && reading ? "↑↓ scroll  ←→ previous/next  Esc back"
@@ -767,12 +890,11 @@ int v_key(int k) {
         return V_OK;
     }
     bool used = false;
-    if (view == V_FRONT && k == '0') return key_front(k), V_OK;
     if (k == 'q' || k == 'Q') return V_QUIT;
     if (k == 'r') return V_REFRESH;
     if (k == 'g' && D->nday) { prompt = P_DATE; pbuf[0] = 0; return V_OK; }
     if (k == '/') { prompt = P_FIND; pbuf[0] = 0; return V_OK; }
-    if (k >= '1' && k <= '9') { view = k - '1'; from_find = false; return V_OK; }
+    if (k >= '0' && k <= '9') { view = k == '0' ? V_NOW : k - '1'; from_find = false; return V_OK; }
     if (k == K_TAB || k == K_BTAB) from_find = false;
     if (from_find && k == K_ESC && (view == V_FRONT || view == V_NEWS)) {
         if (view == V_FRONT) frsub = old_sub;
@@ -782,8 +904,8 @@ int v_key(int k) {
         if (k == K_TAB || k == K_BTAB || k == K_ESC) { view = V_OVER; return V_OK; }
         if (key_find(k)) return V_OK;
     }
-    if (k == K_TAB)  { view = view >= V_NEWS ? 0 : view + 1; return V_OK; }
-    if (k == K_BTAB) { view = view == 0 || view > V_NEWS ? V_NEWS : view - 1; return V_OK; }
+    if (k == K_TAB)  { view = view >= V_NOW ? 0 : view + 1; return V_OK; }
+    if (k == K_BTAB) { view = view == 0 || view > V_NOW ? V_NOW : view - 1; return V_OK; }
     if (k == '?' || k == 'h') { if (view != V_HELP) { prev_view = view; view = V_HELP; htop = 0; } else view = prev_view; return V_OK; }
     if (view == V_HELP) {
         if (k == K_ESC || k == K_ENTER) view = prev_view;
@@ -794,6 +916,12 @@ int v_key(int k) {
         return V_OK;
     }
     if (view == V_NEWS) { key_news(k); if (!reading) from_find = false; return V_OK; }
+    if (view == V_NOW) {
+        int pg = H - 6;
+        if (k == K_ESC) view = V_OVER;
+        ntop += k == K_UP ? -1 : k == K_DOWN ? 1 : k == K_PGUP ? -pg : k == K_PGDN || k == ' ' ? pg : 0;
+        return V_OK;
+    }
     if (!D->nday) return V_OK;
     switch (view) {
     case V_DAYS: used = key_days(k); break;   case V_PER: used = key_per(k); break;

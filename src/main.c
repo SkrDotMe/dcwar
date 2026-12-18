@@ -29,23 +29,30 @@ static void usage(void) {
          "                        unless nothing has been downloaded yet\n"
          "  --csv [period]        losses as CSV: day, week, month, quarter, year\n"
          "  --json [topic]        JSON: summary, day, week, month, quarter, year, raids,\n"
-         "                        front, events, oryx, milestones, news, all\n"
+         "                        front, events, oryx, milestones, news, alerts,\n"
+         "                        weather, economy, all\n"
          "                        With another option: that output as JSON, for example\n"
          "                        --report week --json\n"
-         "  --update              fetch fresh data and exit (suits cron)\n"
+         "  --update              fetch data that is out of date and exit (suits cron)\n"
          "  --offline             use only data already downloaded\n"
          "  --help, --version\n\n"
          "Data is stored in ~/.cache/dcwar (or $DCWAR_CACHE).");
 }
 
 static pid_t upid = -1; static int ufd = -1; static int uerr; static char uerrs[100];
-static void start(bool force) {
-    if (upid > 0) return;
-    uerr = 0; uerrs[0] = 0;
-    upid = update_start(force, &ufd);
-    snprintf(v_status, sizeof v_status, upid > 0 ? "checking for updates…" : "could not start the update");
+static Upd uhow; static bool uagain;            /* the user asked for a refresh during a timed update */
+static void start(Upd how) {
+    if (upid > 0) {
+        if (how != UP_FORCE || uhow != UP_TIMER) return;
+        uagain = true;
+    } else {
+        uerr = 0; uerrs[0] = 0; uhow = how;
+        upid = update_start(how, &ufd);
+        if (upid < 0) { snprintf(v_status, sizeof v_status, "could not start the update"); return; }
+    }
+    /* Timed updates run every minute, so they are silent unless something fails. */
+    if (how != UP_TIMER) snprintf(v_status, sizeof v_status, "checking for updates…");
 }
-static void reload(void) { Data *n = data_load(); data_free(D); D = n; }
 /* Reads messages from the update process. */
 static void pump(void) {
     static char b[1024]; static size_t n; bool load = false, done = false;
@@ -59,18 +66,19 @@ static void pump(void) {
         while ((e = strchr(s, '\n'))) {
             *e = 0;
             if (*s == 'L') load = true;
-            else if (*s == 'P' && s[1]) snprintf(v_status, sizeof v_status, "fetching: %s", s + 2);
+            else if (*s == 'P' && s[1]) { if (uhow != UP_TIMER) snprintf(v_status, sizeof v_status, "fetching: %s", s + 2); }
             else if (*s == 'E' && s[1]) { uerr++; if (!uerrs[0]) snprintf(uerrs, sizeof uerrs, "%s", s + 2); }
             s = e + 1;
         }
         n = strlen(s); memmove(b, s, n + 1);
         if (n == sizeof b - 1) n = 0;
     }
-    if (load) reload();
+    if (load) v_data(data_load());
     if (done) {
         close(ufd); ufd = -1; n = 0;
         while (waitpid(upid, NULL, 0) < 0 && errno == EINTR) {}
         upid = -1;
+        if (uagain) { uagain = false; start(UP_FORCE); return; }
         if (!uerr) { v_status[0] = 0; return; }
         if (uerr > 1) snprintf(v_status, sizeof v_status, "failed: %s and %d more", uerrs, uerr - 1);
         else snprintf(v_status, sizeof v_status, "failed: %s", uerrs);
@@ -105,17 +113,19 @@ static void pump_maps(void) {
     while (waitpid(mpid, NULL, 0) < 0 && errno == EINTR) {}
     mpid = -1;
 }
+enum { CHECK = 60 };                            /* seconds between timed updates */
 static int tui(bool net) {
     if (!t_init()) { fputs("dcwar: no usable terminal. Try: dcwar --summary\n", stderr); return 1; }
     map_offline = !net;
     v_draw(); if (!t_flush()) return 1;
-    if (net) start(false);
+    if (net) start(UP_START);
     time_t last = time(NULL); bool run = true, dirty = true;
     while (run && !t_quit) {
         if (t_resized) { t_size(); dirty = true; if (write(1, "\x1b[0m\x1b[2J", 8) < 0) break; }
         if (dirty) { v_draw(); if (!t_flush()) break; dirty = false; if (net) want_maps(); }
         struct pollfd p[3] = {{0, POLLIN, 0}, {ufd, POLLIN, 0}, {mfd, POLLIN, 0}};   /* -1 is ignored */
-        int r = poll(p, 3, 30000);
+        long left = last + CHECK - time(NULL);
+        int r = poll(p, 3, left < 1 ? 1000 : left < 30 ? (int)left * 1000 : 30000);
         if (r < 0 && errno != EINTR) break;
         if (r < 0) continue;
         if (ufd >= 0 && p[1].revents) { pump(); dirty = true; }
@@ -127,10 +137,10 @@ static int tui(bool net) {
                 if (k < 0) { run = false; break; }
                 int a = v_key(k);
                 if (a == V_QUIT) run = false;
-                if (a == V_REFRESH) { map_failed(0); if (net) start(true); else snprintf(v_status, sizeof v_status, "network disabled (--offline)"); }
+                if (a == V_REFRESH) { map_failed(0); if (net) start(UP_FORCE); else snprintf(v_status, sizeof v_status, "network disabled (--offline)"); }
             }
         }
-        if (net && upid < 0 && time(NULL) - last > 600) { last = time(NULL); start(false); dirty = true; }
+        if (net && upid < 0 && time(NULL) - last >= CHECK) { last = time(NULL); start(UP_TIMER); dirty = true; }
     }
     if (upid > 0) { kill(-upid, SIGTERM); waitpid(upid, NULL, 0); }
     if (mpid > 0) { kill(-mpid, SIGTERM); waitpid(mpid, NULL, 0); }
@@ -177,7 +187,7 @@ int main(int argc, char **argv) {
     if (mode != TUI && net) {
         int p = isatty(2) ? 2 : -1, bad = 0;
         if (p == 2) fputs("Fetching data…\n", stderr);
-        bad = update_all(mode == UPD, -1);
+        bad = update_all(mode == UPD && p < 0 ? UP_TIMER : UP_START, -1);   /* go easy on failing sources in cron */
         if (mode == UPD) { if (bad) fprintf(stderr, "dcwar: %d sources failed to update\n", bad); return bad ? 1 : 0; }
     }
     D = data_load();

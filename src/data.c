@@ -14,6 +14,9 @@ const char *CATS[NC] = {"Personnel","Tanks","Armoured","Artillery","Drones","Veh
     "Air def.","Missiles","Aircraft","Helicop.","Special","Robots","Ships","Subs"};
 const char *UNIT[NU] = {"day","week","month","quarter","year"};
 
+const char *ECON[NE] = {"Brent crude, $/barrel","Roubles per US dollar","Russian key rate, %"};
+const char *ECONS[NE] = {"Brent $","RUB/USD","Key rate"};
+
 static int jint(const JNode *o, const char *k) {
     JNode *n = j_get(o, k);
     return n && n->t == J_NUM && fabs(n->n) < 2e9 ? (int)n->n : NA;
@@ -141,6 +144,101 @@ static void load_raids(Data *d) {
     }
     free(b);
     if (d->nmodel) qsort(d->model, (size_t)d->nmodel, sizeof *d->model, cmp_model);
+}
+
+/* --- Russian economy --- */
+static void load_econ(Data *d) {
+    static const char *FILE[NE] = {"brent.csv", "rouble.csv", "keyrate.csv"};
+    d->necon = today() - ECON_START + 2; if (d->necon < 1 || d->necon > 36500) d->necon = 0;
+    for (int k = 0; k < NE; k++) {
+        double *v = d->econ[k] = xcalloc((size_t)d->necon + 1, sizeof *v);
+        for (int i = 0; i < d->necon; i++) v[i] = NAN;
+        /* The date and the value are the last two columns in every file. */
+        char *b = read_file(cache_path(FILE[k]), NULL), *p = b, *f[16], *e; int n;
+        if (b) while ((n = csv_row(&p, f, 16)) >= 0) {
+            int i = n < 2 ? NA : parse_iso(f[n-2]); if (i == NA) continue;
+            double x = strtod(f[n-1], &e); i -= ECON_START;
+            if (e != f[n-1] && x > 0 && x < 100000 && i >= 0 && i < d->necon) v[i] = x;
+        }
+        free(b);
+    }
+}
+double econ_last(const Data *d, int k, int date, int *when) {
+    int i = date - ECON_START; if (i >= d->necon) i = d->necon - 1;
+    while (i >= 0 && isnan(d->econ[k][i])) i--;
+    if (when) *when = i < 0 ? NA : ECON_START + i;
+    return i < 0 ? NAN : d->econ[k][i];
+}
+
+/* --- air alerts --- */
+/* "2026-12-18 13:11:09" in Kyiv. Summer time: last Sunday of March to last Sunday of October, 01:00 UTC. */
+static time_t kyiv_time(const char *s) {
+    int Y, M, Dd, h, m, sec;
+    if (sscanf(s, "%d-%d-%d %d:%d:%d", &Y, &M, &Dd, &h, &m, &sec) != 6 || !valid_ymd(Y, M, Dd) || h < 0 || h > 23 || m < 0 || m > 59 || sec < 0 || sec > 60) return 0;
+    time_t t = (time_t)ymd_to_day(Y, M, Dd) * 86400 + h * 3600 + m * 60 + sec - 7200;
+    int a = ymd_to_day(Y, 3, 31), b = ymd_to_day(Y, 10, 31); a -= (weekday(a) + 1) % 7; b -= (weekday(b) + 1) % 7;
+    return t >= (time_t)a * 86400 + 3600 && t - 3600 < (time_t)b * 86400 + 3600 ? t - 3600 : t;
+}
+static void load_alerts(Data *d) {
+    /* The name in the source, the name shown, and the city that stands for the region on the map. */
+    static const char *R[NREGION][3] = {
+        {"Вінницька область","Vinnytsia","Vinnytsia"},{"Волинська область","Volyn","Lutsk"},{"Дніпропетровська область","Dnipropetrovsk","Dnipro"},
+        {"Донецька область","Donetsk","Donetsk"},{"Житомирська область","Zhytomyr","Zhytomyr"},{"Закарпатська область","Zakarpattia","Uzhhorod"},
+        {"Запорізька область","Zaporizhzhia","Zaporizhzhia"},{"Івано-Франківська область","Ivano-Frankivsk","Ivano-Frankivsk"},
+        {"Київська область","Kyiv region","Bila Tserkva"},{"Кіровоградська область","Kirovohrad","Kropyvnytskyi"},{"Луганська область","Luhansk","Luhansk"},
+        {"Львівська область","Lviv","Lviv"},{"Миколаївська область","Mykolaiv","Mykolaiv"},{"Одеська область","Odesa","Odesa"},
+        {"Полтавська область","Poltava","Poltava"},{"Рівненська область","Rivne","Rivne"},{"Сумська область","Sumy","Sumy"},
+        {"Тернопільська область","Ternopil","Ternopil"},{"Харківська область","Kharkiv","Kharkiv"},{"Херсонська область","Kherson","Kherson"},
+        {"Хмельницька область","Khmelnytskyi","Khmelnytskyi"},{"Черкаська область","Cherkasy","Cherkasy"},{"Чернівецька область","Chernivtsi","Chernivtsi"},
+        {"Чернігівська область","Chernihiv","Chernihiv"},{"м. Київ","Kyiv city","Kyiv"},{"Севастополь","Sevastopol","Sevastopol"}};
+    JDoc j = j_load(cache_path("alerts.json")); JNode *st = j_get(j.root, "states");
+    d->alert_t = kyiv_time(j_str(j.root, "cachedat"));
+    if (st && d->alert_t) for (int i = 0; i < NREGION; i++) {
+        JNode *r = j_get(st, R[i][0]), *on = j_get(r, "alertnow"); if (!on || on->t != J_BOOL) continue;
+        Alert *a = &d->alert[d->nalert++]; a->name = R[i][1]; a->city = R[i][2]; a->on = on->n != 0;
+        if (a->on) a->since = kyiv_time(j_str(r, "changed"));
+    }
+    j_free(&j);
+}
+bool alerts_fresh(const Data *d) { time_t a = time(NULL) - d->alert_t; return d->nalert && a < 600 && a > -600; }
+static int cmp_alert(const void *a, const void *b) {
+    const Alert *x = *(const Alert *const *)a, *y = *(const Alert *const *)b; return (y->since > x->since) - (y->since < x->since);
+}
+int alert_list(const Data *d, const Alert *out[NREGION], int *lasting) {
+    int n = 0; *lasting = 0;
+    for (int i = 0; i < d->nalert; i++) if (d->alert[i].on) { out[n++] = &d->alert[i]; *lasting += d->alert_t - d->alert[i].since > 30 * 86400; }
+    if (n) qsort(out, (size_t)n, sizeof *out, cmp_alert);
+    return n;
+}
+const char *alert_text(const Data *d) {
+    static char b[512]; const Alert *a[NREGION]; int last, n = alert_list(d, a, &last) - last; size_t k;
+    if (n < 1) { snprintf(b, sizeof b, "none right now%s", last ? fmt(" (%d long-running not counted)", last) : ""); return b; }
+    k = (size_t)snprintf(b, sizeof b, "%d region%s: ", n, n > 1 ? "s" : "");
+    for (int i = 0; i < n; i++) k += (size_t)snprintf(b + k, sizeof b - k, "%s%s", i ? ", " : "", a[i]->name);    /* all 26 fit */
+    return b;
+}
+
+/* --- front line weather --- */
+static double jdbl(const JNode *n) { return n && n->t == J_NUM && fabs(n->n) < 1e11 ? n->n : NAN; }
+static const char *sky(double code) {           /* WMO weather codes */
+    int c = isnan(code) ? -1 : (int)code;
+    return c < 0 ? "–" : c == 0 ? "clear" : c == 1 ? "mostly clear" : c == 2 ? "part cloudy" : c == 3 ? "overcast" : c < 50 ? "fog" : c < 56 ? "drizzle" : c < 58 ? "icy drizzle"
+         : c < 66 ? "rain" : c < 68 ? "icy rain" : c < 78 ? "snow" : c < 83 ? "showers" : c < 87 ? "snow showers" : "thunder";
+}
+static void load_weather(Data *d) {
+    static const char *P[NPLACE] = {"Sumy", "Kupiansk", "Kramatorsk", "Pokrovsk", "Huliaipole", "Kherson"};     /* north to south */
+    JDoc j = j_load(cache_path("weather.json")); int i = 0;
+    for (JNode *e = j.root && j.root->t == J_ARR ? j.root->child : NULL; e && i < NPLACE; e = e->next, i++) {
+        JNode *c = j_get(e, "current"), *y = j_get(e, "daily"); Weather *w = &d->wx[i]; double t = jdbl(j_get(c, "time"));
+        if (isnan(t) || isnan(jdbl(j_get(c, "temperature_2m")))) break;
+        w->place = P[i]; w->t = (time_t)t; w->temp = jdbl(j_get(c, "temperature_2m")); w->wind = jdbl(j_get(c, "wind_speed_10m"));
+        w->rain = jdbl(j_get(c, "precipitation")); w->sky = sky(jdbl(j_get(c, "weather_code")));
+#define TOMORROW(key) jdbl((y && j_get(y, key) && j_get(y, key)->child) ? j_get(y, key)->child->next : NULL)
+        w->tmin = TOMORROW("temperature_2m_min"); w->tmax = TOMORROW("temperature_2m_max"); w->rain2 = TOMORROW("precipitation_sum");
+        w->wind2 = TOMORROW("wind_speed_10m_max"); w->sky2 = sky(TOMORROW("weather_code"));
+        d->nwx = i + 1;
+    }
+    j_free(&j);
 }
 
 /* --- front line --- */
@@ -287,6 +385,7 @@ static void load_feed(Data *d, const char *file, const char *src, const char *ne
 Data *data_load(void) {
     Data *d = xcalloc(1, sizeof *d);
     load_losses(d); load_raids(d); load_front(d); load_oryx(d);
+    load_econ(d); load_alerts(d); load_weather(d);
     load_feed(d, "up.rss", "Ukr. Pravda", NULL);
     load_feed(d, "ki.rss", "Kyiv Indep.", NULL);
     load_feed(d, "ukrinform.rss", "Ukrinform", NULL);
@@ -301,6 +400,7 @@ void data_free(Data *d) {
     for (int i = 0; i < d->nevent; i++) free(d->event[i].text);
     for (int i = 0; i < d->noryx; i++) free(d->oryx[i].name);
     for (int i = 0; i < d->nnews; i++) { free(d->news[i].title); free(d->news[i].body); free(d->news[i].link); }
+    for (int k = 0; k < NE; k++) free(d->econ[k]);
     free(d->day); free(d->raid); free(d->model); free(d->area); free(d->event);
     free(d->oryx); free(d->news); free(d->snap); free(d->mend); free(d);
 }
@@ -322,12 +422,13 @@ static int period_end(int day, Unit u) {
          : period_start(period_start(day, u) + L[u], u) - 1;
 }
 int build_periods(const Data *d, Unit u, Period **out) {
-    Period *a = NULL; int n = 0, key = NA, r = 0;
+    Period *a = NULL; int n = 0, key = NA, r = 0, en[NE] = {0};
     for (int i = 0; i < d->nday; i++) {
         const Day *x = &d->day[i]; int k = period_start(x->date, u);
         if (k != key) {
             Period *q = PUSH(a, n); key = k; q->start = x->date;
             for (int c = 0; c < NC; c++) q->tot[c] = NA;
+            for (int e = 0; e < NE; e++) { q->ec[e] = NAN; en[e] = 0; }
         }
         Period *p = &a[n-1]; p->end = x->date; p->ndays++;
         for (int c = 0; c < NC; c++) {
@@ -338,6 +439,11 @@ int build_periods(const Data *d, Unit u, Period **out) {
         while (r < d->nraid && d->raid[r].date < x->date) r++;
         if (r < d->nraid && d->raid[r].date == x->date) {
             p->rl += d->raid[r].launched; p->rd += d->raid[r].destroyed; p->rdays++;
+        }
+        int o = x->date - ECON_START;
+        if (o >= 0 && o < d->necon) for (int e = 0; e < NE; e++) {
+            double v = d->econ[e][o]; if (isnan(v)) continue;
+            p->ec[e] = en[e]++ ? p->ec[e] + (v - p->ec[e]) / en[e] : v;
         }
     }
     if (n) a[n-1].partial = a[n-1].end < period_end(a[n-1].end, u);
