@@ -33,7 +33,10 @@ static const struct { const char *n; double la, lo; } CITY[] = {
     {"Mykolaiv",46.97,32.00},{"Melitopol",46.85,35.37},{"Kupiansk",49.71,37.61},{"Bakhmut",48.59,38.00},{"Kostiantynivka",48.53,37.71},
     {"Huliaipole",47.66,36.26},{"Vovchansk",50.29,36.94},{"Izium",49.21,37.25},{"Lyman",48.99,37.80},{"Siversk",48.87,38.10},
     {"Toretsk",48.40,37.85},{"Simferopol",44.95,34.10},{"Poltava",49.59,34.55},{"Vinnytsia",49.23,28.47},{"Kremenchuk",49.07,33.42},
-    {"Dobropillia",48.47,37.08},{"Orikhiv",47.57,35.79},{"Enerhodar",47.50,34.66},{"Berdiansk",46.76,36.80},{"Kerch",45.36,36.47}};
+    {"Dobropillia",48.47,37.08},{"Orikhiv",47.57,35.79},{"Enerhodar",47.50,34.66},{"Berdiansk",46.76,36.80},{"Kerch",45.36,36.47},
+    {"Zhytomyr",50.25,28.66},{"Rivne",50.62,26.25},{"Lutsk",50.75,25.33},{"Ternopil",49.55,25.59},{"Khmelnytskyi",49.42,26.99},
+    {"Ivano-Frankivsk",48.92,24.71},{"Uzhhorod",48.62,22.29},{"Chernivtsi",48.29,25.94},{"Cherkasy",49.44,32.06},
+    {"Kropyvnytskyi",48.51,32.26},{"Bila Tserkva",49.80,30.12}};
 
 /* ---------------------------------------------------------------- loading */
 static void add_rings(Set *s, const JNode *co, int cls) {
@@ -171,7 +174,12 @@ void map_draw(int y0, int y1) {
         else if (b) t_cell(x, top + y, ST(COL[b], DEF, 0), 0x2584);
     }
     bool *used = xcalloc((size_t)(w * rows), sizeof *used);
-    for (size_t i = 0; i < sizeof CITY / sizeof *CITY; i++) {
+    enum { NCITY = sizeof CITY / sizeof *CITY };
+    const Alert *al[NREGION]; int last = 0, nal = !back && alerts_fresh(D) ? alert_list(D, al, &last) - last : 0;
+    for (int j = 0; j < 2 * NCITY; j++) {       /* cities under air alert first, so that they always fit */
+        int i = j % NCITY; bool hot = false;
+        for (int k = 0; k < nal; k++) hot |= !strcmp(al[k]->city, CITY[i].n);
+        if (hot != (j < NCITY)) continue;
         int x = (int)floor((CITY[i].lo - mlon) * m.kx * m.sc + w / 2.0), y = (int)floor(((mlat - CITY[i].la) * m.sc + h / 2.0) / 2);
         int l = u_len(CITY[i].n) + 1; bool ok = y >= 0 && y < rows && x >= 0 && x + l < w;
         for (int k = -1; ok && k <= l; k++) if (x + k >= 0 && x + k < w && used[y * w + x + k]) ok = false;
@@ -180,6 +188,7 @@ void map_draw(int y0, int y1) {
         for (int k = 0; k < l; k++) {
             int p = m.px[(2 * y + 1) * w + x + k]; used[y * w + x + k] = true;
             bool light = p == P_NEW || p == P_LOST || p == P_UNK;
+            if (hot) { t_cell(x + k, top + y, mono ? ST(DEF, DEF, REV) : ST(160, 231, BOLD), k ? u_next(&c) : '!'); continue; }
             t_cell(x + k, top + y, ST(light && !mono ? 16 : p || mono ? 231 : DEF, mono ? DEF : COL[p], light && !mono ? 0 : BOLD), k ? u_next(&c) : 0x2022);
         }
     }
@@ -196,6 +205,7 @@ void map_draw(int y0, int y1) {
         if (a && b) { double c = a->after + a->before - b->after - b->before; t_put(x + 1, y0, c > 0 ? S_RED : S_GREEN, fmt("%s km² occupied", numsign(lround(c)))); }
     }
     static const struct { int c; const char *n; } L[6] = {{P_OCC,"occupied"},{P_OLD,"pre-2022"},{P_UNK,"unclear"},{P_FREE,"liberated"},{P_NEW,"newly occupied"},{P_LOST,"no longer"}};
+    if (nal && W >= 78) t_put(W - 13, y0, mono ? ST(DEF, DEF, REV) : ST(160, 231, BOLD), "! air alert");
     x = 1;
     for (int i = 0; i < (cmpi ? 6 : 4); i++) {
         t_cell(x, y0 + 1, mono ? S_NORM : ST(COL[L[i].c], DEF, 0), mono ? SYM[L[i].c] : 0x2588);
@@ -213,7 +223,7 @@ bool map_key(int k) {
     case K_UP: mlat += st; break;         case K_DOWN: mlat -= st; break;
     case '+': case '=': if (mz < 60) mz *= 1.5; break;
     case '-': if (mz > 1.01) mz /= 1.5; break;
-    case '0': mz = 1; mlon = 31.2; mlat = 48.35; break;
+    case 'a': mz = 1; mlon = 31.2; mlat = 48.35; break;
     case 'e': mz = 3; mlon = 37.2; mlat = 48.5; break;
     case K_PGUP: case ',': if (back < D->nmend - 1) back++; break;
     case K_PGDN: case '.': if (back) back--; break;

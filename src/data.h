@@ -1,4 +1,5 @@
-/* Data model: losses, air raids, front line, confirmed losses and news. */
+/* Data model: losses, air raids, front line, confirmed losses, news, air alerts,
+ * front line weather and the Russian economy. */
 #ifndef DATA_H
 #define DATA_H
 #include "util.h"
@@ -19,6 +20,13 @@ typedef struct { int d[4], total; } OryxRow;    /* destroyed, damaged, abandoned
 typedef struct { char *name; OryxRow ru, ua; bool has_ru, has_ua; } Oryx;
 typedef struct { time_t t; const char *src; char *title, *body, *link; } News;
 
+enum { NREGION = 26, NPLACE = 6 };
+typedef struct { const char *name, *city; bool on; time_t since; } Alert;       /* since is set only when on */
+typedef struct { const char *place, *sky, *sky2; time_t t; double temp, wind, rain, tmin, tmax, wind2, rain2; } Weather;  /* now; tomorrow */
+enum { E_BRENT, E_RUB, E_RATE, NE };
+extern const char *ECON[NE], *ECONS[NE];        /* long and short name */
+#define ECON_START 18993                        /* 1 Jan 2022 */
+
 typedef struct {
     Day *day; int nday;
     Raid *raid; int nraid;
@@ -29,6 +37,9 @@ typedef struct {
     News *news; int nnews;
     Snap *snap; int nsnap;
     int *mend; int nmend;       /* indexes of the last snapshot of each month */
+    Alert alert[NREGION]; int nalert; time_t alert_t;
+    Weather wx[NPLACE]; int nwx;
+    double *econ[NE]; int necon;    /* one value per day from ECON_START, NAN if none */
 } Data;
 
 Data *data_load(void);
@@ -41,6 +52,7 @@ typedef struct {
     int ndays; bool partial;    /* period still running */
     int sum[NC], known[NC], tot[NC];
     int rl, rd, rdays;          /* air raids: launched, intercepted, days in the data */
+    double ec[NE];              /* average, NAN if none */
 } Period;
 int  build_periods(const Data *d, Unit u, Period **out);
 int  period_start(int day, Unit u);
@@ -63,4 +75,11 @@ int    search(const Data *d, const char *q, Hit **out);
 const char *hit_text(const Data *d, const Hit *h, const char *q);   /* starts near the first match */
 const Raid *raid_at(const Data *d, int date);
 int    first_model(const Data *d, int date);    /* index or nmodel */
+
+bool   alerts_fresh(const Data *d);             /* recent enough to act on */
+/* Regions under alert, newest first. Alerts older than a month (occupied Luhansk
+ * and Sevastopol) come last and are counted in *lasting. */
+int    alert_list(const Data *d, const Alert *out[NREGION], int *lasting);
+const char *alert_text(const Data *d);          /* one line, for example "2 regions: Kyiv, Sumy" */
+double econ_last(const Data *d, int k, int date, int *when);    /* newest value up to the date, or NAN */
 #endif

@@ -43,6 +43,27 @@ static long age(const char *name) {
     long a = (long)(time(NULL) - st.st_mtime); return a < 0 ? 0 : a;
 }
 
+/* Is it time to fetch this file? 1 = yes, 0 = it is fresh, -1 = it failed a moment
+ * ago, so wait up to ten minutes. The slack is for the time a download takes:
+ * without it, a file fetched every minute would miss every other round. */
+enum { RETRY = 600 };
+static long slack(long ttl) { return ttl > 300 ? ttl / 20 : 15; }
+static int due(const char *name, long ttl, Upd how) {
+    if (how == UP_FORCE) return 1;
+    long a = age(name); if (a >= 0 && a < ttl - slack(ttl)) return 0;
+    if (how == UP_START) return 1;
+    long f = age(fmt("%s.fail", name));
+    if (ttl > RETRY) ttl = RETRY;
+    return f < 0 || f >= ttl - slack(ttl) ? 1 : -1;
+}
+static bool mark(const char *name, bool ok) {
+    const char *p = cache_path(fmt("%s.fail", name));
+    if (ok) { unlink(p); return true; }
+    int f = open(p, O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
+    if (f >= 0) { if (futimens(f, NULL)) {} close(f); }
+    return false;
+}
+
 /* Fetches one URL. No shell is involved, and the old file is replaced
  * only once the new one is fully downloaded and looks right. */
 static bool get(const char *url, const char *name, const char *starts) {
@@ -70,17 +91,29 @@ static bool get(const char *url, const char *name, const char *starts) {
 
 #define LOSS "https://raw.githubusercontent.com/PetroIvaniuk/2022-Ukraine-Russia-War-Dataset/main/data/"
 #define CSIS "https://docs.google.com/spreadsheets/d/1kb1nL2IgkOXmnSwkAoqnqVq05lXt0U0P1yRIvJk_0j4/gviz/tq?tqx=out:csv&sheet="
+#define FRED "https://fred.stlouisfed.org/graph/fredgraph.csv?cosd=2022-01-01&id="
+#define BIS  "https://stats.bis.org/api/v1/data/"
+#define BISQ "/all?startPeriod=2022-01-01&detail=dataonly&format=csv"
 static const struct { const char *name, *url, *starts, *label; int ttl; } SRC[] = {
-    {"personnel.json", LOSS "russia_losses_personnel.json", "[", "personnel losses", 3600},
-    {"equipment.json", LOSS "russia_losses_equipment.json", "[", "equipment losses", 3600},
-    {"latest.json", "https://russianwarship.rip/api/v2/statistics/latest", "{", "latest daily report", 1800},
-    {"up.rss",   "https://www.pravda.com.ua/eng/rss/", "<", "Ukrainska Pravda", 900},
-    {"ki.rss",   "https://kyivindependent.com/news-archive/rss/", "<", "Kyiv Independent", 900},
-    {"ukrinform.rss", "https://www.ukrinform.net/rss/block-lastnews", "<", "Ukrinform", 900},
-    {"yle_news.rss", "https://feeds.yle.fi/uutiset/v1/recent.rss?publisherIds=YLE_NEWS", "<", "Yle News", 900},
+    {"personnel.json", LOSS "russia_losses_personnel.json", "[", "personnel losses", 1800},
+    {"equipment.json", LOSS "russia_losses_equipment.json", "[", "equipment losses", 1800},
+    {"latest.json", "https://russianwarship.rip/api/v2/statistics/latest", "{", "latest daily report", 900},
+    {"alerts.json", "https://ubilling.net.ua/aerialalerts/", "{", "air alerts", 60},
+    {"up.rss",   "https://www.pravda.com.ua/eng/rss/", "<", "Ukrainska Pravda", 60},
+    {"ki.rss",   "https://kyivindependent.com/news-archive/rss/", "<", "Kyiv Independent", 60},
+    {"ukrinform.rss", "https://www.ukrinform.net/rss/block-lastnews", "<", "Ukrinform", 60},
+    {"yle_news.rss", "https://feeds.yle.fi/uutiset/v1/recent.rss?publisherIds=YLE_NEWS", "<", "Yle News", 60},
     {"history.json", "https://deepstatemap.live/api/history/public", "[", "front line events", 3600},
-    {"raids.csv",  CSIS "missiles_daily", "\"", "air raids", 21600},
-    {"models.csv", CSIS "dat_expanded_preprocessed", "\"", "air raid weapon types", 21600},
+    {"raids.csv",  CSIS "missiles_daily", "\"", "air raids", 3600},
+    {"models.csv", CSIS "dat_expanded_preprocessed", "\"", "air raid weapon types", 3600},
+    /* The places are in the same order as in load_weather (data.c). */
+    {"weather.json", "https://api.open-meteo.com/v1/forecast?latitude=50.91,49.71,48.74,48.28,47.66,46.64"
+        "&longitude=34.80,37.61,37.58,37.18,36.26,32.62&current=temperature_2m,precipitation,wind_speed_10m,weather_code"
+        "&daily=temperature_2m_min,temperature_2m_max,precipitation_sum,wind_speed_10m_max,weather_code"
+        "&forecast_days=2&timezone=Europe%2FKyiv&timeformat=unixtime&wind_speed_unit=ms", "[", "front line weather", 3600},
+    {"brent.csv",   FRED "DCOILBRENTEU", "o\"", "oil price", 21600},
+    {"rouble.csv",  BIS "WS_XRU/D.RU.RUB.A" BISQ, "F\"", "rouble exchange rate", 21600},
+    {"keyrate.csv", BIS "WS_CBPOL/D.RU" BISQ, "F\"", "Russian key rate", 21600},
 };
 
 bool fetch_areas(long long id) {
@@ -106,8 +139,8 @@ static void prune_maps(const long long *ids, int n) {
     }
     closedir(d);
 }
-static int deepstate(int fd) {
-    int bad = 0;
+static int deepstate(Upd how, int fd) {
+    int bad = 0, got = 0;
     JDoc d = j_load(cache_path("history.json"));
     if (!d.root) return 1;
     /* The last snapshot of every month; the final one is the newest. */
@@ -123,15 +156,17 @@ static int deepstate(int fd) {
 
     if (age(fmt("map_%lld.json", ids[n - 1])) < 0) {
         dprintf(fd, "P front line map\n");
-        if (fetch_map(ids[n - 1])) { prune_maps(ids, n); dprintf(fd, "L\n"); }
+        if (due("map", 0, how) > 0 && mark("map", fetch_map(ids[n - 1]))) { prune_maps(ids, n); dprintf(fd, "L\n"); }
         else { bad++; dprintf(fd, "E front line map\n"); }
     }
     for (int i = n - 1; i >= 0; i--) {
         if (age(fmt("areas_%lld.json", ids[i])) >= 0) continue;
         dprintf(fd, "P occupied areas, %d left\n", i + 1);
-        if (!fetch_areas(ids[i])) { dprintf(fd, "E occupied areas\n"); return bad + 1; }
+        if (due("areas", 0, how) < 0 || !mark("areas", fetch_areas(ids[i]))) { dprintf(fd, "E occupied areas\n"); bad++; break; }
+        got++;
         nanosleep(&(struct timespec){0, 150000000}, NULL);      /* be gentle to the server */
     }
+    if (got) dprintf(fd, "L\n");
     return bad;
 }
 
@@ -144,24 +179,26 @@ static void sweep(void) {
     }
     closedir(d);
 }
-int update_all(bool force, int fd) {
-    int bad = 0, lock = open(cache_path("lock"), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+int update_all(Upd how, int fd) {
+    int bad = 0, got = 0, lock = open(cache_path("lock"), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
     if (lock >= 0 && flock(lock, LOCK_EX | LOCK_NB)) {
         dprintf(fd, "P waiting for another dcwar to update\n");
         while (flock(lock, LOCK_EX) && errno == EINTR) {}
-        force = false;
+        if (how == UP_FORCE) how = UP_START;
     }
     sweep();
     unlink(cache_path("map.json")); unlink(cache_path("map.id"));       /* left by version 1.0 */
     for (size_t i = 0; i < sizeof SRC / sizeof *SRC; i++) {
-        long a = age(SRC[i].name);
-        if (!force && a >= 0 && a < SRC[i].ttl) continue;
-        dprintf(fd, "P %s\n", SRC[i].label);
-        if (!get(SRC[i].url, SRC[i].name, SRC[i].starts)) { bad++; dprintf(fd, "E %s\n", SRC[i].label); }
-        if (i == 2) dprintf(fd, "L\n");
+        int go = due(SRC[i].name, SRC[i].ttl, how);
+        if (go > 0) {
+            dprintf(fd, "P %s\n", SRC[i].label);
+            if (mark(SRC[i].name, get(SRC[i].url, SRC[i].name, SRC[i].starts))) got++; else go = -1;
+        }
+        if (go < 0) { bad++; dprintf(fd, "E %s\n", SRC[i].label); }
+        if (i == 3 && got) { dprintf(fd, "L\n"); got = 0; }
     }
-    long a = age("oryx.csv");
-    if (force || a < 0 || a > 21600) {
+    int go = due("oryx.csv", 21600, how);
+    if (go > 0) {
         /* The file is named by date, and today's version may not exist yet. */
         dprintf(fd, "P visually confirmed losses\n");
         bool ok = false;
@@ -170,11 +207,11 @@ int update_all(bool force, int fd) {
             snprintf(url, sizeof url, "https://raw.githubusercontent.com/leedrake5/Russia-Ukraine/main/data/byType/%04d-%02d-%02d.csv", y, m, d);
             ok = get(url, "oryx.csv", "\"");
         }
-        if (!ok) { bad++; dprintf(fd, "E visually confirmed losses\n"); }
+        if (mark("oryx.csv", ok)) got++; else go = -1;
     }
-    dprintf(fd, "L\n");
-    bad += deepstate(fd);
-    dprintf(fd, "L\n");
+    if (go < 0) { bad++; dprintf(fd, "E visually confirmed losses\n"); }
+    if (got) dprintf(fd, "L\n");
+    bad += deepstate(how, fd);
     if (lock >= 0) close(lock);
     return bad;
 }
@@ -200,9 +237,9 @@ static pid_t child(int *fd) {
     *fd = p[0];
     return pid;
 }
-pid_t update_start(bool force, int *fd) {
+pid_t update_start(Upd how, int *fd) {
     pid_t pid = child(fd);
-    if (!pid) _exit(update_all(force, *fd) ? 1 : 0);
+    if (!pid) _exit(update_all(how, *fd) ? 1 : 0);
     return pid;
 }
 pid_t map_start(const long long *ids, int n, int *fd) {

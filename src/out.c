@@ -59,6 +59,10 @@ static void jstr(const char *k, const char *s) { jkey(k); if (s && *s) jstring(s
 static void jint(const char *k, long v) { jkey(k); if (v == NA) fputs("null", stdout); else printf("%ld", v); }
 static void jnum(const char *k, double v) { jkey(k); if (isfinite(v)) printf("%.2f", v); else fputs("null", stdout); }
 static void jdate(const char *k, int d) { jstr(k, d == NA ? NULL : iso(d)); }
+static void j_econ(const char *k, const double *v) {
+    static const char *N[NE] = {"brent_usd", "roubles_per_usd", "key_rate_percent"};
+    jopen(k, '{'); for (int e = 0; e < NE; e++) jnum(N[e], v[e]); jclose('}');
+}
 static void jbool(const char *k, bool v) { jkey(k); fputs(v ? "true" : "false", stdout); }
 static void jtime(const char *k, time_t t) {
     struct tm tm; char b[32]; if (!t || !gmtime_r(&t, &tm)) { jstr(k, NULL); return; }
@@ -79,6 +83,10 @@ static void j_summary(const char *k) {
         const Area *a = &D->area[D->narea - 1];
         jopen("front", '{'); jdate("date", a->date); jnum("occupied_km2", occupied(a)); jnum("occupied_percent", a->pct); jclose('}');
     }
+    jkey("regions_under_air_alert");
+    if (alerts_fresh(D)) { const Alert *a[NREGION]; int last, m = alert_list(D, a, &last); printf("%d", m - last); } else fputs("null", stdout);
+    double v[NE]; for (int e = 0; e < NE; e++) v[e] = econ_last(D, e, today(), NULL);
+    j_econ("economy", v);
     jopen("civilians_un_verified", '{'); jstr("published", UN_DATE); jint("killed", UN_KILLED); jint("injured", UN_INJURED); jclose('}');
     jclose('}');
 }
@@ -88,6 +96,7 @@ static void j_period(const char *k, const Period *p) {
     jopen("totals", '{'); for (int c = 0; c < NC; c++) jint(KEY[c], p->tot[c]); jclose('}');
     if (p->rdays) { jopen("air_raids", '{'); jint("launched", p->rl); jint("intercepted", p->rd); jint("days_with_data", p->rdays); jclose('}'); }
     else { jstr("air_raids", NULL); }
+    j_econ("economy_averages", p->ec);
     jclose('}');
 }
 static void j_periods(const char *k, Unit u) {
@@ -135,14 +144,41 @@ static void j_stones(const char *k) {
     jopen(k, '['); for (int c = 0; c < NC; c++) { Milestone m; if (milestone(D, c, &m)) j_stone(NULL, &m); } jclose(']');
 }
 
-const char *const TOPICS = "summary, day, week, month, quarter, year, raids, front, events, oryx, milestones, news, all";
+static void j_alerts(const char *k) {
+    jopen(k, '{'); jtime("time", D->alert_t); jbool("current", alerts_fresh(D)); jopen("regions", '[');
+    for (int i = 0; i < D->nalert; i++) { const Alert *a = &D->alert[i]; jopen(NULL, '{'); jstr("name", a->name); jbool("alert", a->on); jtime("changed", a->since); jclose('}'); }
+    jclose(']'); jclose('}');
+}
+static void j_weather(const char *k) {
+    jopen(k, '[');
+    for (int i = 0; i < D->nwx; i++) {
+        const Weather *w = &D->wx[i]; jopen(NULL, '{'); jstr("place", w->place); jtime("time", w->t); jstr("conditions", w->sky);
+        jnum("temperature_c", w->temp); jnum("wind_m_s", w->wind); jnum("precipitation_mm", w->rain);
+        jopen("tomorrow", '{'); jstr("conditions", w->sky2); jnum("min_c", w->tmin); jnum("max_c", w->tmax); jnum("wind_m_s", w->wind2); jnum("precipitation_mm", w->rain2); jclose('}');
+        jclose('}');
+    }
+    jclose(']');
+}
+static void j_economy(const char *k) {          /* one entry for each day that has a figure */
+    jopen(k, '[');
+    for (int i = 0; i < D->necon; i++) {
+        double v[NE]; bool any = false; for (int e = 0; e < NE; e++) { v[e] = D->econ[e][i]; any |= isfinite(v[e]) != 0; }
+        if (any) { jopen(NULL, '{'); jdate("date", ECON_START + i); j_econ("figures", v); jclose('}'); }
+    }
+    jclose(']');
+}
+
+const char *const TOPICS = "summary, day, week, month, quarter, year, raids, front, events, oryx, milestones, news, alerts, weather, economy, all";
 bool out_topic(const char *t) {
-    static const char *ONE[] = {"summary", "raids", "front", "events", "oryx", "milestones", "news", "all"};
+    static const char *ONE[] = {"summary", "raids", "front", "events", "oryx", "milestones", "news", "alerts", "weather", "economy", "all"};
     for (size_t i = 0; i < sizeof ONE / sizeof *ONE; i++) if (!strcmp(t, ONE[i])) return true;
     return out_unit(t) >= 0;
 }
 int out_json(const char *t) {
     int u = out_unit(t); bool all = !strcmp(t, "all");
+    if (!strcmp(t, "alerts")) { if (!D->nalert) return no_data(); j_alerts(NULL); return 0; }
+    if (!strcmp(t, "weather")) { if (!D->nwx) return no_data(); j_weather(NULL); return 0; }
+    if (!strcmp(t, "economy")) { j_economy(NULL); return 0; }
     if (!D->nday && strcmp(t, "news")) return no_data();
     if (!strcmp(t, "summary")) { j_summary(NULL); return 0; }
     if (!strcmp(t, "oryx")) { j_oryx(NULL); return 0; }
@@ -156,7 +192,7 @@ int out_json(const char *t) {
     if (all) j_oryx("oryx");
     if (PART("milestones")) j_stones(all ? "milestones" : NULL);
     if (PART("news")) { jopen(all ? "news" : NULL, '['); for (int i = 0; i < D->nnews; i++) j_news(&D->news[i]); jclose(']'); }
-    if (all) jclose('}');
+    if (all) { j_alerts("alerts"); j_weather("weather"); j_economy("economy"); jclose('}'); }
     return 0;
 }
 
@@ -175,6 +211,11 @@ int out_summary(void) {
         printf("Occupied area: %s km² (%s%%), DeepState %s\n", num(lround(occupied(a))), dec1(a->pct), fdate(a->date));
     }
     printf("Civilian casualties (UN, %s): %s killed, %s injured\n", fdate(parse_iso(UN_DATE)), num(UN_KILLED), num(UN_INJURED));
+    if (alerts_fresh(D)) printf("Air alerts: %s\n", alert_text(D));
+    double v[NE]; for (int e = 0; e < NE; e++) v[e] = econ_last(D, e, today(), NULL);
+    if (isfinite(v[E_BRENT]) && isfinite(v[E_RUB]) && isfinite(v[E_RATE]))
+        printf("Russian economy: Brent crude $%.2f, %.2f roubles per dollar, key rate %.2f%%\n", v[E_BRENT], v[E_RUB], v[E_RATE]);
+    for (int k = 0; k < D->nwx; k++) printf("%s%s %.0f °C, %s%s", k ? "; " : "Weather: ", D->wx[k].place, D->wx[k].temp, D->wx[k].sky, k == D->nwx - 1 ? "\n" : "");
     if (D->nnews) puts("\nLatest news:");
     for (int k = 0; k < D->nnews && k < 5; k++) { fputs("  - ", stdout); say(D->news[k].title); printf(" (%s)\n", D->news[k].src); }
     return 0;
@@ -183,11 +224,13 @@ int out_csv(Unit u) {
     Period *p; int n = build_periods(D, u, &p); if (!n) { free(p); return no_data(); }
     printf("start,end");
     for (int c = 0; c < NC; c++) printf(",%s", KEY[c]);
-    puts(",raids_launched,raids_intercepted");
+    puts(",raids_launched,raids_intercepted,brent_usd,roubles_per_usd,key_rate_percent");
     for (int i = 0; i < n; i++) {
         printf("%s,%s", iso(p[i].start), iso(p[i].end));
         for (int c = 0; c < NC; c++) { putchar(','); if (p[i].known[c]) printf("%d", p[i].sum[c]); }
-        if (p[i].rdays) printf(",%d,%d\n", p[i].rl, p[i].rd); else puts(",,");
+        if (p[i].rdays) printf(",%d,%d", p[i].rl, p[i].rd); else fputs(",,", stdout);
+        for (int e = 0; e < NE; e++) { putchar(','); if (isfinite(p[i].ec[e])) printf("%.2f", p[i].ec[e]); }
+        putchar('\n');
     }
     free(p);
     return 0;
@@ -198,6 +241,8 @@ int out_line(void) {
     static const struct { int c; const char *n; } L[] = {{C_PERS,"personnel"},{C_TANK,"tanks"},{C_APC,"armoured"},{C_ART,"artillery"},{C_DRONE,"drones"}};
     printf("%.*s:", (int)strlen(fdate(d->date)) - 5, fdate(d->date));
     for (size_t i = 0; i < sizeof L / sizeof *L; i++) printf("%s %s %s", i ? " ·" : "", numsign(d->inc[L[i].c]), L[i].n);
+    const Alert *a[NREGION]; int last, n = alert_list(D, a, &last) - last;
+    if (n && alerts_fresh(D)) printf(" · air alert in %d region%s", n, n > 1 ? "s" : "");
     putchar('\n');
     return 0;
 }

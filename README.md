@@ -28,15 +28,16 @@ make install PREFIX=$HOME/.local     # or just for yourself, without root
 
 | Key | View |
 |---|---|
-| 1 | Overview: latest day, averages, change, front line, civilian casualties, news |
+| 1 | Overview: latest day, averages, change, air alerts, front line, civilian casualties, economy, news |
 | 2 | Days: losses, air raids and front line events for every day |
 | 3 | Periods: weeks, months, quarters and years |
-| 4 | Chart: any category, from days to years. Compare with a moving average (`m`), the year before (`y`) or another category (`x`) |
+| 4 | Chart: any category, from days to years, and the oil price, rouble and Russian key rate. Compare with a moving average (`m`), the year before (`y`) or another category (`x`) |
 | 5 | Air raids: launched and intercepted, by weapon type |
-| 6 | Front line: map by month since April 2022 (PgUp/PgDn) with changes highlighted (`d`), occupied area, and events |
+| 6 | Front line: map by month since April 2022 (PgUp/PgDn) with changes highlighted (`d`) and cities under air alert, occupied area, and events |
 | 7 | Confirmed: visually confirmed losses, Russia and Ukraine |
 | 8 | Records: highest days and months, comparison by year, next milestones (Enter) |
 | 9 | News |
+| 0 | Now: air alerts by region, weather on the front line, oil price, rouble and Russian key rate |
 
 `g` goes to a date, `/` searches news and front line events, `r` fetches fresh data, `?` shows help, sources and the limits of the figures, `q` quits.
 
@@ -51,13 +52,13 @@ dcwar --search Pokrovsk           # news and front line events
 dcwar --line                      # one line for a status bar
 dcwar --csv month > losses.csv    # day, week, month, quarter or year
 dcwar --json all > war.json       # everything as JSON
-dcwar --update                    # fetch data and exit, suits cron
+dcwar --update                    # fetch what is out of date and exit, suits cron
 dcwar --offline                   # only data already downloaded
 ```
 
 ### JSON
 
-`--json TOPIC` prints one topic: `summary`, `day`, `week`, `month`, `quarter`, `year`, `raids`, `front`, `events`, `oryx`, `milestones`, `news` or `all`. Added to another option, it prints that output as JSON, for example `dcwar --report week --json`. Dates are ISO 8601, and missing values are `null`.
+`--json TOPIC` prints one topic: `summary`, `day`, `week`, `month`, `quarter`, `year`, `raids`, `front`, `events`, `oryx`, `milestones`, `news`, `alerts`, `weather`, `economy` or `all`. Added to another option, it prints that output as JSON, for example `dcwar --report week --json`. Dates are ISO 8601, and missing values are `null`.
 
 ```sh
 dcwar --json summary | jq .losses.personnel.total
@@ -66,21 +67,23 @@ dcwar --json summary | jq .losses.personnel.total
 ### Cron and tmux
 
 ```
-0 * * * *   dcwar --update
+* * * * *   dcwar --update 2>/dev/null
 0 10 * * 1  dcwar --report week | mail -s "War in Ukraine, weekly report" you@example.com
 ```
 
-`--line` shows what has already been downloaded and does not wait for the network, so pair it with `--update` in cron. In `~/.tmux.conf`:
+`--line` shows what has already been downloaded and does not wait for the network, so pair it with `--update` in cron. `--update` downloads only what is out of date, so running it every minute is fine. The number of regions under air alert is shown only if it is less than 10 minutes old. In `~/.tmux.conf`:
 
 ```
 set -g status-right '#(dcwar --line)'
-set -g status-right-length 90
+set -g status-right-length 120
 ```
 
 ## Good to know
 
 - Loss figures are claims by the General Staff of Ukraine and have not been independently verified. The personnel figure includes both killed and wounded.
-- Data is stored in `~/.cache/dcwar` (about 4 MB, plus about 0.5 MB for each older map you view). While open, the program checks for new data every 10 minutes.
+- Data is stored in `~/.cache/dcwar` (about 4 MB, plus about 0.5 MB for each older map you view). While open, the program fetches news and air alerts every minute, the latest loss report every 15 minutes, the loss history every 30 minutes, air raids, the front line and weather every hour, and visually confirmed losses and economic figures every 6 hours. A source that fails is tried again within 10 minutes. `r` fetches everything at once.
+- An air alert may cover only part of a region. Alerts come from an unofficial source and may be late or wrong. Never rely on this program for your safety.
+- Economic figures are published with a delay of a few days. Periods show averages. Weather data by [Open-Meteo](https://open-meteo.com/) (CC BY 4.0).
 - Milestone dates are projections from the average pace of the last 30 days.
 - Colours look best with 256 colours. If they look coarse inside tmux or screen, the terminal outside probably reports only 8: check that `echo $TERM` prints something like `xterm-256color` before you start tmux or screen.
 - The air raid dataset is updated with a delay at its source.
