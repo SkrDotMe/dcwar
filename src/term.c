@@ -1,6 +1,8 @@
 #define _GNU_SOURCE
 #include "term.h"
 #include "util.h"
+#define DCKIT_IMPLEMENTATION
+#include "dckit.h"
 #include <errno.h>
 #include <poll.h>
 #include <signal.h>
@@ -14,7 +16,8 @@
 typedef struct { uint32_t ch, st; } Cell;
 static Cell *cur, *old;
 static struct termios saved;
-static bool active, nocolor;
+static bool active;
+bool t_mono;
 int W = 80, H = 24;
 volatile int t_resized, t_quit;
 
@@ -39,7 +42,6 @@ static bool out(const char *b, size_t n) {
 }
 bool t_init(void) {
     if (tcgetattr(0, &saved)) return false;
-    const char *nc = getenv("NO_COLOR"); nocolor = nc && *nc;
     struct termios t = saved; cfmakeraw(&t); t.c_cc[VMIN] = 0; t.c_cc[VTIME] = 0;
     struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_handler = on_sig;
     sigaction(SIGWINCH, &sa, NULL); sigaction(SIGTERM, &sa, NULL);
@@ -59,20 +61,51 @@ void t_end(void) {
 void t_clear(void) { for (int i = 0; i < W * H; i++) cur[i] = (Cell){' ', S_NORM}; }
 void t_redraw(void) { memset(old, 0, (size_t)(W * H) * sizeof *old); }
 
+/* The colours from C_DIM on: SGR parameters for text and for background. Those below
+ * DEF, which the map uses, are the same in every theme. */
+static char look[C_END - DEF][2][24];
+void t_theme(const struct dk_theme *t, int bits, bool background) {
+    enum { N = C_END - C_DIM };
+    static const short own[N] = {244, 33, 167, 71, 184, 33, 231, 25, 231, 24, 226, 252, 33, 71, 167, 213, 214, 231};
+    static const short term[N] = {8, 6, 1, 2, 3, 6, 15, 4, 15, 4, 11, 7, 12, 2, 1, 13, 14, 15};
+    static const uint8_t role[N] = {DK_DIM, DK_ACCENT, DK_BAD, DK_GOOD, DK_WARN, DK_ACCENT, DK_SEL_FG, DK_SEL_BG, DK_TEXT, DK_PANEL,
+                                    DK_ACCENT, DK_DIM, DK_S3, DK_GOOD, DK_BAD, DK_S4, DK_S6, DK_BRIGHT};
+    t_mono = !bits; memset(look, 0, sizeof look);
+    bool plain = t->kind == DK_DEFAULT, pal = !plain && (t->kind == DK_TERMINAL || bits < 8);
+    for (int i = 0; i < N; i++) for (int bg = 0; bg < 2; bg++) {
+        char *o = look[i + 1][bg]; size_t z = sizeof look[0][0]; int c = i + C_DIM;
+        if (plain) { snprintf(o, z, "%d;5;%d", bg ? 48 : 38, own[i]); continue; }
+        if (pal) { snprintf(o, z, "%d", (bg ? 40 : 30) + term[i] + (term[i] > 7 ? 52 : 0)); continue; }
+        uint32_t v = t->c[role[i]];
+        if (c >= C_COL1 && c <= C_COL3) v = dk_mix(v, t->c[DK_BG], 0.5);        /* so that the chosen one stands out */
+        if (t->kind == DK_LIGHT && (c == C_OTHER || c == C_YEAR)) v = dk_mix(v, t->c[DK_BRIGHT], 0.3);
+        if (c != C_BAR_BG || background) dk_sgr(o, z, v, bg, bits);
+    }
+    if (!plain && !pal) {
+        dk_sgr(look[0][0], sizeof look[0][0], t->c[DK_TEXT], 0, bits);
+        if (background) dk_sgr(look[0][1], sizeof look[0][1], t->c[DK_BG], 1, bits);
+    }
+    if (old) t_redraw();
+}
+static size_t color(char *b, int c, int bg) {
+    if (c < DEF) return (size_t)sprintf(b, "\x1b[%d;5;%dm", bg ? 48 : 38, c);
+    const char *s = look[c - DEF][bg];
+    return *s ? (size_t)sprintf(b, "\x1b[%sm", s) : 0;
+}
 static size_t sgr(char *b, uint32_t st) {
     int fg = st & 511, bg = st >> 9 & 511, at = st >> 18; size_t n = 0;
     n += (size_t)sprintf(b + n, "\x1b[0");
     if (at & BOLD) n += (size_t)sprintf(b + n, ";1");
     if (at & UNDER) n += (size_t)sprintf(b + n, ";4");
-    if ((at & REV) || (nocolor && bg != DEF)) n += (size_t)sprintf(b + n, ";7");
-    if (!nocolor && fg < DEF) n += (size_t)sprintf(b + n, ";38;5;%d", fg);
-    if (!nocolor && bg < DEF) n += (size_t)sprintf(b + n, ";48;5;%d", bg);
+    if ((at & REV) || (t_mono && bg != DEF)) n += (size_t)sprintf(b + n, ";7");
     b[n++] = 'm';
+    /* Two sequences, because tmux passes over those longer than 64 bytes. */
+    if (!t_mono) { n += color(b + n, fg, 0); n += color(b + n, bg, 1); }
     return n;
 }
 bool t_flush(void) {
     static char *b; static size_t cap;
-    size_t need = (size_t)(W * H) * 64 + 64, n = 0;
+    size_t need = (size_t)(W * H) * 96 + 96, n = 0;
     if (cap < need) { b = xrealloc(b, need); cap = need; }
     uint32_t st = UINT32_MAX; int px = -1, py = -1;
     for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
@@ -154,10 +187,10 @@ int t_key(void) {
     case 'A': return K_UP;    case 'B': return K_DOWN;
     case 'C': return K_RIGHT; case 'D': return K_LEFT;
     case 'H': return K_HOME;  case 'F': return K_END;
-    case 'Z': return K_BTAB;
+    case 'Z': return K_BTAB;  case 'P': return K_F1;
     case '~': switch (par) {
         case 1: case 7: return K_HOME; case 4: case 8: return K_END;
-        case 5: return K_PGUP; case 6: return K_PGDN; }
+        case 5: return K_PGUP; case 6: return K_PGDN; case 11: return K_F1; }
     }
     return K_HOME + 100;                                /* unknown: ignored */
 }

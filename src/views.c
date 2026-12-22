@@ -2,6 +2,7 @@
 #include "views.h"
 #include "map.h"
 #include "term.h"
+#include "dckit.h"
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
@@ -309,7 +310,7 @@ static void draw_chart(void) {
     long *v = series(p, n, cser); bool cum = ccum && !is_econ(cser);
     long *ov[3] = {cother >= 0 ? series(p, n, cother) : NULL, cyear ? shifted(p, v, n, cunit) : NULL,
                    cavg && !cum ? moving(p, v, n, AVGN[cunit]) : NULL};
-    static const uint32_t OC[3] = {213, 214, 231}, OG[3] = {0xD7, 0x2022, 0x2501};
+    static const uint32_t OC[3] = {C_OTHER, C_YEAR, C_AVG}, OG[3] = {0xD7, 0x2022, 0x2501};
     int sel = 0; for (int i = 0; i < n; i++) if (p[i].start <= cdate) sel = i;
     int bw = pw / n; if (bw < 1) bw = 1; if (bw > 12) bw = 12;
     int gap = bw >= 3 ? 1 : 0, vis = pw / bw; if (vis > n) vis = n;
@@ -346,7 +347,7 @@ static void draw_chart(void) {
     int next = 0;
     for (int i = 0; i < vis; i++) {
         int j = cfirst + i, bx = x0 + i * bw; long val = v[j];
-        uint32_t st = j == sel ? S_YEL : p[j].partial ? S_DIM : cser < NC ? S_BLUE : is_econ(cser) ? S_GREEN : S_RED;
+        uint32_t st = j == sel ? S_YEL : p[j].partial ? S_DIM : ST(cser < NC ? C_COL1 : is_econ(cser) ? C_COL2 : C_COL3, DEF, 0);
         if (val == NA || val <= 0) { if (j == sel) t_fill(bx, yt + ph - 1, bw - gap, S_YEL, 0x2581); }
         else {
             int lv = (int)((double)val * ph * 8 / (double)mx + 0.5); if (lv < 1) lv = 1;
@@ -781,9 +782,10 @@ static void draw_now(void) {
 static int htop;
 static const char *HELP =
 "KEYS\n"
-"1–9, 0 or Tab: change view.  ?: this help.  q: quit.\n"
+"1–9, 0 or Tab: change view.  ? or F1: this help.  q: quit.\n"
 "Arrows, PgUp/PgDn, Home/End: browse.  Enter: open or switch subview.  Esc: back.\n"
 "g: go to a date, for example 2024-08-06 or 6.8.2024 (day first).  r: fetch fresh data now.\n"
+"t: choose a colour theme with the arrow keys. Enter keeps and saves it, Esc brings the old one back.\n"
 "/: search news and front line events. Enter opens a match, Esc returns to the results.\n"
 "+ and −: longer or shorter periods (views 3, 4 and 5), zoom on the map.\n"
 "Periods: a switches between sum and daily average.  Chart: up/down changes the category, c shows the running total.\n"
@@ -826,6 +828,29 @@ static void draw_help(void) {
 
 /* ---------------------------------------------------------------- frame */
 static enum { P_NO, P_DATE, P_FIND } prompt; static char pbuf[64];
+static struct dk_config shared; static int theme, theme_was, bits; static bool picking;
+static void show_theme(int i) { theme = i; t_theme(dk_theme_get(i), bits, shared.background != 0); }
+void v_theme(const char *name) {
+    char path[4096], own[64]; int i = -1;
+    dk_load(&shared); dk_own_path(path, sizeof path, "dcwar");
+    if (name) i = dk_theme_find(name);
+    if (i < 0 && dk_get(path, "theme", own, sizeof own)) i = dk_theme_find(own);
+    bits = dk_color_bits();
+    if (bits && shared.color >= 0) bits = shared.color;     /* NO_COLOR goes before the settings */
+    show_theme(i >= 0 ? i : shared.theme >= 0 ? shared.theme : 0);
+}
+static void key_theme(int k) {
+    char path[4096], how[100]; int n = dk_theme_count();
+    switch (k) {
+    case 't': case 'j': case K_DOWN: case K_RIGHT: show_theme((theme + 1) % n); break;
+    case 'T': case 'k': case K_UP: case K_LEFT: show_theme((theme + n - 1) % n); break;
+    case K_ESC: case 'q': picking = false; show_theme(theme_was); break;
+    case K_ENTER:
+        picking = false; dk_own_path(path, sizeof path, "dcwar");
+        dk_save_theme(path, dk_theme_get(theme)->name, how, sizeof how);
+        snprintf(v_status, sizeof v_status, "theme %s, %s", dk_theme_get(theme)->name, how);
+    }
+}
 void v_draw(void) {
     static const char *LN[10] = {"Overview","Days","Periods","Chart","Air raids","Front line","Confirmed","Records","News","Now"};
     static const char *SN[10] = {"Overview","Days","Periods","Chart","Raids","Front","Oryx","Records","News","Now"};
@@ -841,10 +866,10 @@ void v_draw(void) {
     t_clear();
     if (W < 60 || H < 16) { t_put(0, 0, S_BOLD, "The window is too small."); t_put(0, 1, S_NORM, fmt("Now %d×%d, at least 60×16 needed.", W, H)); return; }
     t_fill(0, 0, W, S_BAR, ' ');
-    int x = t_put(1, 0, ST(226, 24, BOLD), "DCWAR");
+    int x = t_put(1, 0, ST(C_TITLE, C_BAR_BG, BOLD), "DCWAR");
     x = t_put(x + 2, 0, S_BAR, W >= 100 ? "Russia's war of aggression against Ukraine" : "War in Ukraine");
     x = t_put(x, 0, S_BAR, fmt(" · day %s", num(today() - WAR_START + 1)));
-    if (*v_status) { int w = W - x - 4; if (w > 0) t_putr(x + 3, 0, w, ST(252, 24, 0), v_status); }
+    if (*v_status) { int w = W - x - 4; if (w > 0) t_putr(x + 3, 0, w, ST(C_NOTE, C_BAR_BG, 0), v_status); }
     x = 0;
     for (int i = 0; i < 10; i++) x = t_put(x, 1, i == view ? S_SEL : S_DIM, fmt(" %d %s ", (i + 1) % 10, W >= 106 ? LN[i] : i || W >= 92 ? SN[i] : "Main")) - (W < 92 ? 1 : 0);
 
@@ -861,7 +886,11 @@ void v_draw(void) {
         case V_FRONT: if (frsub == 0) map_draw(top_y(), bot_y()); else if (frsub == 1) draw_areas(); else draw_events(); break;
     }
     t_fill(0, H - 1, W, S_BAR, ' ');
-    if (prompt) { x = t_put(1, H - 1, ST(226, 24, BOLD), prompt == P_FIND ? "Search: " : "Date (YYYY-MM-DD or D.M.YYYY): "); x = t_put(x, H - 1, S_BAR, pbuf); t_cell(x, H - 1, S_BAR, '_'); return; }
+    if (prompt) { x = t_put(1, H - 1, ST(C_TITLE, C_BAR_BG, BOLD), prompt == P_FIND ? "Search: " : "Date (YYYY-MM-DD or D.M.YYYY): "); x = t_put(x, H - 1, S_BAR, pbuf); t_cell(x, H - 1, S_BAR, '_'); return; }
+    if (picking) {
+        x = t_put(1, H - 1, ST(C_TITLE, C_BAR_BG, BOLD), fmt("Theme: %s", dk_theme_get(theme)->name));
+        t_putw(x + 3, H - 1, W - x - 4, S_BAR, "↑↓ choose  Enter keep  Esc cancel"); return;
+    }
     const char *h = view == V_FRONT ? (frsub == 0 ? "PgUp/PgDn month  d changes  arrows move  +/− zoom  e east  a all  Enter areas"
                   : frsub == 1 ? "↑↓ month  m map of the month  Enter events  ? help"
                   : from_find ? "↑↓ event  m map of the month  Esc search results" : "↑↓ event  m map of the month  / search  Enter map")
@@ -872,6 +901,7 @@ void v_draw(void) {
 }
 
 int v_key(int k) {
+    if (picking) { key_theme(k); return V_OK; }
     if (prompt) {
         size_t n = strlen(pbuf);
         if (k == K_ESC) prompt = P_NO;
@@ -892,6 +922,7 @@ int v_key(int k) {
     bool used = false;
     if (k == 'q' || k == 'Q') return V_QUIT;
     if (k == 'r') return V_REFRESH;
+    if (k == 't') { picking = true; theme_was = theme; return V_OK; }
     if (k == 'g' && D->nday) { prompt = P_DATE; pbuf[0] = 0; return V_OK; }
     if (k == '/') { prompt = P_FIND; pbuf[0] = 0; return V_OK; }
     if (k >= '0' && k <= '9') { view = k == '0' ? V_NOW : k - '1'; from_find = false; return V_OK; }
@@ -906,7 +937,7 @@ int v_key(int k) {
     }
     if (k == K_TAB)  { view = view >= V_NOW ? 0 : view + 1; return V_OK; }
     if (k == K_BTAB) { view = view == 0 || view > V_NOW ? V_NOW : view - 1; return V_OK; }
-    if (k == '?' || k == 'h') { if (view != V_HELP) { prev_view = view; view = V_HELP; htop = 0; } else view = prev_view; return V_OK; }
+    if (k == '?' || k == 'h' || k == K_F1) { if (view != V_HELP) { prev_view = view; view = V_HELP; htop = 0; } else view = prev_view; return V_OK; }
     if (view == V_HELP) {
         if (k == K_ESC || k == K_ENTER) view = prev_view;
         else if (k == K_UP) htop--;

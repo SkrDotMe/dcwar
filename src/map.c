@@ -153,7 +153,7 @@ void map_draw(int y0, int y1) {
      * yellow and cyan. */
     static const int COL[NP] = {DEF, 160, 53, 250, 65, 60, 226, 51};
     static const uint32_t SYM[NP] = {' ', 0x2588, 0x2593, 0x2592, '+', 0xB7, 'X', 'o'};
-    const char *nc = getenv("NO_COLOR"); bool mono = nc && *nc;
+    bool mono = t_mono;
     if (!D->nmend) { t_put(1, y0, S_DIM, "The front line map has not been fetched yet."); return; }
     if (back > D->nmend - 1) back = D->nmend - 1;
     int at = D->nmend - 1 - back, bt = at - CMP[cmpi];

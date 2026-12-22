@@ -1,6 +1,7 @@
 /* dcwar – statistics on Russia's war of aggression against Ukraine, in a terminal. */
 #define _GNU_SOURCE
 #include "data.h"
+#include "dckit.h"
 #include "fetch.h"
 #include "map.h"
 #include "out.h"
@@ -35,8 +36,16 @@ static void usage(void) {
          "                        --report week --json\n"
          "  --update              fetch data that is out of date and exit (suits cron)\n"
          "  --offline             use only data already downloaded\n"
+         "  --theme NAME          colour theme of the interactive view, for this time\n"
          "  --help, --version\n\n"
-         "Data is stored in ~/.cache/dcwar (or $DCWAR_CACHE).");
+         "Data is stored in ~/.cache/dcwar (or $DCWAR_CACHE).\n\n"
+         "The key t shows the themes and saves the one you choose:");
+    struct dk_config c; dk_load(&c); int col = 0, n = dk_theme_count();
+    for (int i = 0; i < n; i++) {
+        const char *s = dk_theme_get(i)->name; int l = (int)strlen(s) + 2;
+        if (col + l > 76) col = 0;
+        printf("%s%s%s", col ? " " : i ? "\n  " : "  ", s, i + 1 < n ? "," : "\n"); col += l;
+    }
 }
 
 static pid_t upid = -1; static int ufd = -1; static int uerr; static char uerrs[100];
@@ -114,7 +123,8 @@ static void pump_maps(void) {
     mpid = -1;
 }
 enum { CHECK = 60 };                            /* seconds between timed updates */
-static int tui(bool net) {
+static int tui(bool net, const char *theme) {
+    v_theme(theme);
     if (!t_init()) { fputs("dcwar: no usable terminal. Try: dcwar --summary\n", stderr); return 1; }
     map_offline = !net;
     v_draw(); if (!t_flush()) return 1;
@@ -153,7 +163,7 @@ static const char *value(int argc, char **argv, int *i) {     /* optional value 
 }
 int main(int argc, char **argv) {
     enum { TUI, SUM, CSV, REP, STONES, FIND, LINE, TOPIC, UPD } mode = TUI;
-    bool net = true, json = false; const char *unit = NULL, *topic = NULL, *q = NULL, *v;
+    bool net = true, json = false; const char *unit = NULL, *topic = NULL, *q = NULL, *theme = NULL, *v;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i]; int m = -1;
         if (!strcmp(a, "--summary")) m = SUM;
@@ -168,12 +178,15 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--json")) { json = true; if ((v = value(argc, argv, &i))) { topic = v; m = TOPIC; } }
         else if (!strcmp(a, "--update")) m = UPD;
         else if (!strcmp(a, "--offline")) net = false;
+        else if (!strcmp(a, "--theme") && i + 1 < argc) theme = argv[++i];
         else if (!strcmp(a, "--help") || !strcmp(a, "-h")) { usage(); return 0; }
         else if (!strcmp(a, "--version")) { puts("dcwar " VERSION); return 0; }
         else { fprintf(stderr, "dcwar: unknown option. See: dcwar --help\n"); return 2; }
         if (m >= 0 && mode != TUI) { fputs("dcwar: these options cannot be combined. See: dcwar --help\n", stderr); return 2; }
         if (m >= 0) mode = m;
     }
+    struct dk_config shared; dk_load(&shared);          /* the user's own themes */
+    if (theme && dk_theme_find(theme) < 0) { fprintf(stderr, "dcwar: there is no theme called %s. See: dcwar --help\n", theme); return 2; }
     int u = unit ? out_unit(unit) : mode == REP ? U_WEEK : U_DAY;
     if (u < 0) { fputs("dcwar: unknown period. Choose one of: day, week, month, quarter, year\n", stderr); return 2; }
     if (json && (mode == TUI || mode == SUM || mode == LINE)) { mode = TOPIC; topic = "summary"; }
@@ -197,7 +210,7 @@ int main(int argc, char **argv) {
     case REP: rc = out_report((Unit)u, net, json); break;
     case STONES: rc = out_milestones(json); break;  case FIND: rc = out_search(q, json); break;
     case LINE: rc = out_line(); break;              case TOPIC: rc = out_json(topic); break;
-    default: rc = tui(net);
+    default: rc = tui(net, theme);
     }
     data_free(D);
     if (fflush(stdout) || ferror(stdout)) { perror("dcwar"); return 1; }

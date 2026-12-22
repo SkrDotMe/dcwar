@@ -43,7 +43,7 @@ make install PREFIX=$HOME/.local     # or just for yourself, without root
 | 9 | News |
 | 0 | Now: air alerts by region, weather on the front line, oil price, rouble and Russian key rate |
 
-`g` goes to a date, `/` searches news and front line events, `r` fetches fresh data, `?` shows help, sources and the limits of the figures, `q` quits.
+`g` goes to a date, `/` searches news and front line events, `r` fetches fresh data, `t` chooses a colour theme, `?` or `F1` shows help, sources and the limits of the figures, `q` quits.
 
 ## Usage
 
@@ -58,6 +58,7 @@ dcwar --csv month > losses.csv    # day, week, month, quarter or year
 dcwar --json all > war.json       # everything as JSON
 dcwar --update                    # fetch what is out of date and exit, suits cron
 dcwar --offline                   # only data already downloaded
+dcwar --theme nord                # colour theme, for this time
 ```
 
 ### JSON
@@ -82,6 +83,44 @@ set -g status-right '#(dcwar --line)'
 set -g status-right-length 120
 ```
 
+## Themes
+
+| Theme | |
+|---|---|
+| `default` | the original look, on the background of your terminal |
+| `midnight` | dark blue with clear colors |
+| `nord`, `gruvbox`, `dracula`, `solarized`, `tokyo-night`, `catppuccin`, `rose-pine` | the well-known palettes |
+| `ember` | glowing reds and yellows |
+| `paper`, `snow` | light: warm and cool |
+| `green`, `amber` | old monitors |
+| `contrast` | strong colors on black, the easiest to read |
+| `colorblind` | nothing depends on telling red from green |
+| `mono` | grays only |
+| `terminal` | the 16 colors and the background of your terminal |
+| `aurora`, `forest`, `candy`, `lagoon`, `neon`, `fjord`, `harvest` | more colorful ones |
+| `slate`, `teletext` | calm grays; bright colors on black, like on an old TV |
+
+Press `t` and go through them with the arrow keys. `Enter` keeps the one on the
+screen, `Esc` brings the old one back. It is saved in
+`~/.config/dcwar/config`. The areas on the front line map keep their own colours in every
+theme, so that they stay easy to tell apart. `NO_COLOR` turns colours off.
+
+### Settings shared by the dc programs
+
+This is optional. If you make the file `~/.config/dc/config`, all dc programs that
+know it take their theme from there, and choosing one in any of them changes it for
+all:
+
+```ini
+theme = nord
+background = theme   # or terminal: leave the background alone
+color = auto         # or none, 16, 256, true
+```
+
+A theme on the command line or in the configuration file of dcwar goes before
+it. Your own themes can be in `~/.config/dc/themes/NAME.theme`, with lines such as
+`background = #101418`; the names of the colors are in `dckit.h`.
+
 ## Good to know
 
 - Loss figures are claims by the General Staff of Ukraine and have not been independently verified. The personnel figure includes both killed and wounded.
@@ -96,4 +135,4 @@ set -g status-right-length 120
 
 ## Code
 
-`fetch.c` downloads, `json.c` parses, `data.c` calculates, `views.c` and `map.c` draw, `out.c` prints text, CSV and JSON, `term.c` drives the terminal. `make debug` builds with memory checks.
+`fetch.c` downloads, `json.c` parses, `data.c` calculates, `views.c` and `map.c` draw, `out.c` prints text, CSV and JSON, `term.c` drives the terminal. `dckit.h` is a copy of the themes and settings common to the dc programs. `make debug` builds with memory checks.
