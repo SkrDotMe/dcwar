@@ -136,3 +136,15 @@ it. Your own themes can be in `~/.config/dc/themes/NAME.theme`, with lines such 
 ## Code
 
 `fetch.c` downloads, `json.c` parses, `data.c` calculates, `views.c` and `map.c` draw, `out.c` prints text, CSV and JSON, `term.c` drives the terminal. `dckit.h` is a copy of the themes and settings common to the dc programs. `make debug` builds with memory checks.
+
+### Optional: libraries for the debug build
+
+**You can skip this.** Building with `make`, installing and using dcwar do not need it.
+Only `make debug`, a build for developers, uses AddressSanitizer and
+UndefinedBehaviorSanitizer, which look for memory errors. If the linker then says
+`cannot find libasan.so`, install them:
+
+| System | Command |
+|---|---|
+| Fedora, RHEL, Rocky, Alma | `sudo dnf install libasan libubsan` |
+| Debian, Ubuntu | `sudo apt install build-essential`, which has them |
