@@ -22,8 +22,11 @@ install: dcwar
 	install -d $(DESTDIR)$(PREFIX)/bin
 	install -m 755 dcwar $(DESTDIR)$(PREFIX)/bin/dcwar
 
+uninstall:
+	rm -f $(DESTDIR)$(PREFIX)/bin/dcwar
+
 clean:
 	rm -rf build
 	rm -f dcwar
 
-.PHONY: debug install clean
+.PHONY: debug install uninstall clean
