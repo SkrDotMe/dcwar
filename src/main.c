@@ -16,7 +16,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define VERSION "1.1"
+#define VERSION "1.2"
 
 static void usage(void) {
     puts("Usage: dcwar [option]\n\n"
@@ -39,7 +39,7 @@ static void usage(void) {
          "  --theme NAME          colour theme of the interactive view, for this time\n"
          "  --help, --version\n\n"
          "Data is stored in ~/.cache/dcwar (or $DCWAR_CACHE).\n\n"
-         "The key t shows the themes and saves the one you choose:");
+         "The key t shows the themes. Without a choice it is shared, that of all dc programs:");
     struct dk_config c; dk_load(&c); int col = 0, n = dk_theme_count();
     for (int i = 0; i < n; i++) {
         const char *s = dk_theme_get(i)->name; int l = (int)strlen(s) + 2;
@@ -186,7 +186,7 @@ int main(int argc, char **argv) {
         if (m >= 0) mode = m;
     }
     struct dk_config shared; dk_load(&shared);          /* the user's own themes */
-    if (theme && dk_theme_find(theme) < 0) { fprintf(stderr, "dcwar: there is no theme called %s. See: dcwar --help\n", theme); return 2; }
+    if (theme && dk_choice_find(theme) == DK_NO_THEME) { fprintf(stderr, "dcwar: there is no theme called %s. See: dcwar --help\n", theme); return 2; }
     int u = unit ? out_unit(unit) : mode == REP ? U_WEEK : U_DAY;
     if (u < 0) { fputs("dcwar: unknown period. Choose one of: day, week, month, quarter, year\n", stderr); return 2; }
     if (json && (mode == TUI || mode == SUM || mode == LINE)) { mode = TOPIC; topic = "summary"; }
