@@ -100,16 +100,21 @@ set -g status-right-length 120
 | `aurora`, `forest`, `candy`, `lagoon`, `neon`, `fjord`, `harvest` | more colorful ones |
 | `slate`, `teletext` | calm grays; bright colors on black, like on an old TV |
 
-Press `t` and go through them with the arrow keys. `Enter` keeps the one on the
-screen, `Esc` brings the old one back. It is saved in
-`~/.config/dcwar/config`. The areas on the front line map keep their own colours in every
-theme, so that they stay easy to tell apart. `NO_COLOR` turns colours off.
+Press `t` and go through them with the arrow keys:
+
+- `shared` is the first one, and what dcwar uses if you choose nothing: the theme that
+  the dc programs have in common, or `default` if there is none.
+- `Enter` keeps the one on the screen for dcwar only, in `~/.config/dcwar/config`.
+- `s` makes it the shared theme of all dc programs.
+- `Esc` brings the old one back.
+
+The areas on the front line map keep their own colours in every theme, so that they stay
+easy to tell apart. `NO_COLOR` turns colours off.
 
 ### Settings shared by the dc programs
 
-This is optional. If you make the file `~/.config/dc/config`, all dc programs that
-know it take their theme from there, and choosing one in any of them changes it for
-all:
+This is optional. All dc programs that know the file `~/.config/dc/config` take their
+theme from there. `s` in the choice of themes makes it, or you can write it yourself:
 
 ```ini
 theme = nord

@@ -785,7 +785,8 @@ static const char *HELP =
 "1–9, 0 or Tab: change view.  ? or F1: this help.  q: quit.\n"
 "Arrows, PgUp/PgDn, Home/End: browse.  Enter: open or switch subview.  Esc: back.\n"
 "g: go to a date, for example 2024-08-06 or 6.8.2024 (day first).  r: fetch fresh data now.\n"
-"t: choose a colour theme with the arrow keys. Enter keeps and saves it, Esc brings the old one back.\n"
+"t: choose a colour theme with the arrow keys. Enter keeps it for dcwar, s for all\n"
+"dc programs, and Esc brings the old one back. The first one, shared, follows the others.\n"
 "/: search news and front line events. Enter opens a match, Esc returns to the results.\n"
 "+ and −: longer or shorter periods (views 3, 4 and 5), zoom on the map.\n"
 "Periods: a switches between sum and daily average.  Chart: up/down changes the category, c shows the running total.\n"
@@ -828,27 +829,26 @@ static void draw_help(void) {
 
 /* ---------------------------------------------------------------- frame */
 static enum { P_NO, P_DATE, P_FIND } prompt; static char pbuf[64];
-static struct dk_config shared; static int theme, theme_was, bits; static bool picking;
-static void show_theme(int i) { theme = i; t_theme(dk_theme_get(i), bits, shared.background != 0); }
+static struct dk_config shared; static int theme = DK_SHARED, theme_was, bits; static bool picking;
+static void show_theme(int i) { theme = i; t_theme(dk_theme_get(dk_choice_theme(i)), bits, shared.background != 0); }
 void v_theme(const char *name) {
-    char path[4096], own[64]; int i = -1;
+    char path[4096];
     dk_load(&shared); dk_own_path(path, sizeof path, "dcwar");
-    if (name) i = dk_theme_find(name);
-    if (i < 0 && dk_get(path, "theme", own, sizeof own)) i = dk_theme_find(own);
     bits = dk_color_bits();
     if (bits && shared.color >= 0) bits = shared.color;     /* NO_COLOR goes before the settings */
-    show_theme(i >= 0 ? i : shared.theme >= 0 ? shared.theme : 0);
+    show_theme(name ? dk_choice_find(name) : dk_choice_own(path));
 }
 static void key_theme(int k) {
-    char path[4096], how[100]; int n = dk_theme_count();
+    char path[4096], how[100], name[80]; int now;
     switch (k) {
-    case 't': case 'j': case K_DOWN: case K_RIGHT: show_theme((theme + 1) % n); break;
-    case 'T': case 'k': case K_UP: case K_LEFT: show_theme((theme + n - 1) % n); break;
+    case 't': case 'j': case K_DOWN: case K_RIGHT: show_theme(dk_choice_next(theme, 1)); break;
+    case 'T': case 'k': case K_UP: case K_LEFT: show_theme(dk_choice_next(theme, -1)); break;
     case K_ESC: case 'q': picking = false; show_theme(theme_was); break;
-    case K_ENTER:
+    case K_ENTER: case 's':
         picking = false; dk_own_path(path, sizeof path, "dcwar");
-        dk_save_theme(path, dk_theme_get(theme)->name, how, sizeof how);
-        snprintf(v_status, sizeof v_status, "theme %s, %s", dk_theme_get(theme)->name, how);
+        now = dk_choice_save(path, theme, k == 's', how, sizeof how);
+        if (now != DK_NO_THEME) show_theme(now);
+        snprintf(v_status, sizeof v_status, "theme %s, %s", dk_choice_name(theme, name, sizeof name), how);
     }
 }
 void v_draw(void) {
@@ -888,8 +888,10 @@ void v_draw(void) {
     t_fill(0, H - 1, W, S_BAR, ' ');
     if (prompt) { x = t_put(1, H - 1, ST(C_TITLE, C_BAR_BG, BOLD), prompt == P_FIND ? "Search: " : "Date (YYYY-MM-DD or D.M.YYYY): "); x = t_put(x, H - 1, S_BAR, pbuf); t_cell(x, H - 1, S_BAR, '_'); return; }
     if (picking) {
-        x = t_put(1, H - 1, ST(C_TITLE, C_BAR_BG, BOLD), fmt("Theme: %s", dk_theme_get(theme)->name));
-        t_putw(x + 3, H - 1, W - x - 4, S_BAR, "↑↓ choose  Enter keep  Esc cancel"); return;
+        char name[80];
+        x = t_put(1, H - 1, ST(C_TITLE, C_BAR_BG, BOLD), fmt("Theme: %s", dk_choice_name(theme, name, sizeof name)));
+        t_putw(x + 3, H - 1, W - x - 4, S_BAR, theme < 0 ? "↑↓ choose  Enter keep  Esc cancel"
+               : "↑↓ choose  Enter only here  s for all  Esc cancel"); return;
     }
     const char *h = view == V_FRONT ? (frsub == 0 ? "PgUp/PgDn month  d changes  arrows move  +/− zoom  e east  a all  Enter areas"
                   : frsub == 1 ? "↑↓ month  m map of the month  Enter events  ? help"
@@ -922,7 +924,7 @@ int v_key(int k) {
     bool used = false;
     if (k == 'q' || k == 'Q') return V_QUIT;
     if (k == 'r') return V_REFRESH;
-    if (k == 't') { picking = true; theme_was = theme; return V_OK; }
+    if (k == 't') { picking = true; theme_was = theme; show_theme(theme); return V_OK; }    /* the shared one may have changed */
     if (k == 'g' && D->nday) { prompt = P_DATE; pbuf[0] = 0; return V_OK; }
     if (k == '/') { prompt = P_FIND; pbuf[0] = 0; return V_OK; }
     if (k >= '0' && k <= '9') { view = k == '0' ? V_NOW : k - '1'; from_find = false; return V_OK; }
