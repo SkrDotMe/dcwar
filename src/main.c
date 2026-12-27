@@ -16,7 +16,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define VERSION "1.2"
+#define VERSION "1.3"
 
 static void usage(void) {
     puts("Usage: dcwar [option]\n\n"
@@ -132,10 +132,10 @@ static int tui(bool net, const char *theme) {
     time_t last = time(NULL); bool run = true, dirty = true;
     while (run && !t_quit) {
         if (t_resized) { t_size(); dirty = true; if (write(1, "\x1b[0m\x1b[2J", 8) < 0) break; }
+        if (v_new_theme()) dirty = true;
         if (dirty) { v_draw(); if (!t_flush()) break; dirty = false; if (net) want_maps(); }
         struct pollfd p[3] = {{0, POLLIN, 0}, {ufd, POLLIN, 0}, {mfd, POLLIN, 0}};   /* -1 is ignored */
-        long left = last + CHECK - time(NULL);
-        int r = poll(p, 3, left < 1 ? 1000 : left < 30 ? (int)left * 1000 : 30000);
+        int r = poll(p, 3, 500);
         if (r < 0 && errno != EINTR) break;
         if (r < 0) continue;
         if (ufd >= 0 && p[1].revents) { pump(); dirty = true; }

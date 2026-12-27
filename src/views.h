@@ -7,6 +7,7 @@ enum { V_QUIT, V_OK, V_REFRESH };
 void v_draw(void);
 void v_data(Data *n);                   /* switch to new data, keeping the place in lists */
 int  v_key(int k);
+bool v_new_theme(void);                 /* another dc program has saved a theme for all */
 void v_theme(const char *name);          /* loads the settings; name may be NULL */
 
 /* The UN civilian casualty figures have no machine-readable feed: update by hand. */

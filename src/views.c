@@ -838,6 +838,10 @@ void v_theme(const char *name) {
     if (bits && shared.color >= 0) bits = shared.color;     /* NO_COLOR goes before the settings */
     show_theme(name ? dk_choice_find(name) : dk_choice_own(path));
 }
+bool v_new_theme(void) {
+    if (theme != DK_SHARED || picking || !dk_changed()) return false;
+    show_theme(theme); return true;
+}
 static void key_theme(int k) {
     char path[4096], how[100], name[80]; int now;
     switch (k) {
